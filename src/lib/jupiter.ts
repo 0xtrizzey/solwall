@@ -1,58 +1,64 @@
-// Jupiter swap integration (mainnet only) via the free lite-api tier.
+// Jupiter swaps (mainnet only). Every response is untrusted: the quote must match
+// what was asked, and the built transaction is checked by assertSwapMatches().
 
 export interface SwapQuote {
   inputMint: string;
   outputMint: string;
-  inAmount: string;
-  outAmount: string;
-  priceImpactPct: string;
+  inRaw: bigint;
+  outRaw: bigint;
+  /** least the user accepts, computed here and never taken from the API */
+  minOutRaw: bigint;
+  priceImpactPct: number;
   routeLabels: string[];
   raw: unknown;
 }
 
 const BASE = "https://lite-api.jup.ag/swap/v1";
+export const SLIPPAGE_BPS = 50;
 
-export async function getQuote(
-  inputMint: string,
-  outputMint: string,
-  rawAmount: string,
-  slippageBps = 50,
-): Promise<SwapQuote> {
-  const url = `${BASE}/quote?inputMint=${inputMint}&outputMint=${outputMint}&amount=${rawAmount}&slippageBps=${slippageBps}`;
-  const res = await fetch(url);
-  const json = await res.json();
-  if (!res.ok || json.error || json.errorCode) {
-    throw new Error(json.error ?? json.errorCode ?? `Quote failed (${res.status})`);
+/** Validate a quote response against the request. Exported for tests. */
+export function parseQuote(json: any, inputMint: string, outputMint: string, rawAmount: bigint): SwapQuote {
+  const int = (v: unknown) => (typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : null);
+  const inRaw = int(json?.inAmount);
+  const outRaw = int(json?.outAmount);
+  if (json?.inputMint !== inputMint || json?.outputMint !== outputMint || inRaw !== rawAmount || !outRaw || json?.slippageBps !== SLIPPAGE_BPS) {
+    throw new Error("The quote doesn't match your request.");
   }
-  const labels: string[] = (json.routePlan ?? [])
-    .map((r: any) => r?.swapInfo?.label)
-    .filter(Boolean);
+  const impact = Number(json.priceImpactPct ?? 0);
   return {
     inputMint,
     outputMint,
-    inAmount: json.inAmount,
-    outAmount: json.outAmount,
-    priceImpactPct: json.priceImpactPct ?? "0",
-    routeLabels: labels,
+    inRaw,
+    outRaw,
+    minOutRaw: (outRaw * BigInt(10_000 - SLIPPAGE_BPS)) / 10_000n,
+    priceImpactPct: Number.isFinite(impact) ? Math.abs(impact) * 100 : 100,
+    routeLabels: (Array.isArray(json.routePlan) ? json.routePlan : [])
+      .map((r: any) => r?.swapInfo?.label)
+      .filter((l: unknown): l is string => typeof l === "string")
+      .map((l: string) => l.slice(0, 24)),
     raw: json,
   };
 }
 
-/** Returns a base64-serialized VersionedTransaction ready for signing. */
+export async function getQuote(inputMint: string, outputMint: string, rawAmount: bigint): Promise<SwapQuote> {
+  const query = new URLSearchParams({ inputMint, outputMint, amount: rawAmount.toString(), slippageBps: String(SLIPPAGE_BPS) });
+  const res = await fetch(`${BASE}/quote?${query}`, { referrerPolicy: "no-referrer", credentials: "omit", signal: AbortSignal.timeout(10_000) });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || !json || json.error || json.errorCode) throw new Error(`Quote failed (${res.status})`);
+  return parseQuote(json, inputMint, outputMint, rawAmount);
+}
+
+/** Returns a base64-serialized VersionedTransaction. Untrusted until simulated. */
 export async function getSwapTransaction(quote: SwapQuote, userPublicKey: string): Promise<string> {
   const res = await fetch(`${BASE}/swap`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      quoteResponse: quote.raw,
-      userPublicKey,
-      wrapAndUnwrapSol: true,
-      dynamicComputeUnitLimit: true,
-    }),
+    referrerPolicy: "no-referrer",
+    credentials: "omit",
+    signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ quoteResponse: quote.raw, userPublicKey, wrapAndUnwrapSol: true, dynamicComputeUnitLimit: true }),
   });
-  const json = await res.json();
-  if (!res.ok || !json.swapTransaction) {
-    throw new Error(json.error ?? `Swap build failed (${res.status})`);
-  }
-  return json.swapTransaction as string;
+  const json = await res.json().catch(() => null);
+  if (!res.ok || typeof json?.swapTransaction !== "string") throw new Error(`Swap build failed (${res.status})`);
+  return json.swapTransaction;
 }

@@ -1,18 +1,16 @@
 // Known-token registry (majors) + on-chain Metaplex metadata fallback.
 
 import { Connection, PublicKey } from "@solana/web3.js";
+import { cleanLabel, skeleton } from "./text";
 
 export interface TokenInfo {
   mint: string;
   symbol: string;
   name: string;
   decimals: number;
-  logoURI?: string;
 }
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
-
-const STATIC_URL = "https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet";
 
 export const KNOWN_TOKENS: Record<string, TokenInfo> = Object.fromEntries(
   (
@@ -28,8 +26,17 @@ export const KNOWN_TOKENS: Record<string, TokenInfo> = Object.fromEntries(
       { mint: "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3", symbol: "PYTH", name: "Pyth Network", decimals: 6 },
       { mint: WSOL_MINT, symbol: "wSOL", name: "Wrapped SOL", decimals: 9 },
     ] as TokenInfo[]
-  ).map((t) => [t.mint, { ...t, logoURI: `${STATIC_URL}/${t.mint}/logo.png` }]),
+  ).map((t) => [t.mint, t]),
 );
+
+/** The well-known token a stranger's label imitates, or null. */
+export function imitatedToken(mint: string, symbol: string, name: string): string | null {
+  if (KNOWN_TOKENS[mint]) return null;
+  const labels = [skeleton(symbol), skeleton(name)].filter(Boolean);
+  if (labels.some((l) => l === "soi" || l === "soiana")) return "SOL";
+  const hit = Object.values(KNOWN_TOKENS).find((t) => labels.includes(skeleton(t.symbol)) || labels.includes(skeleton(t.name)));
+  return hit?.symbol ?? null;
+}
 
 const METADATA_PROGRAM_ID = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 
@@ -55,14 +62,15 @@ export function parseMetadataAccount(data: Uint8Array): OnchainMeta | null {
     const readStr = () => {
       const len = view.getUint32(off, true);
       off += 4;
+      if (len > 1024 || off + len > data.length) throw new Error("bad length");
       const raw = data.slice(off, off + len);
       off += len;
-      return new TextDecoder().decode(raw).replace(/\0+$/g, "").trim();
+      return new TextDecoder().decode(raw);
     };
     const name = readStr();
     const symbol = readStr();
     const uri = readStr();
-    return { name, symbol, uri };
+    return { name: cleanLabel(name, 32), symbol: cleanLabel(symbol, 12), uri: cleanLabel(uri, 512) };
   } catch {
     return null;
   }

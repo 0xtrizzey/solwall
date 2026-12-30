@@ -15,15 +15,54 @@ import {
   createAtaIdempotentInstruction,
   transferCheckedInstruction,
 } from "./spl";
-import { KNOWN_TOKENS, fetchOnchainMeta, type TokenInfo } from "./tokens";
+import { KNOWN_TOKENS, fetchOnchainMeta, imitatedToken } from "./tokens";
+
+/** https anywhere, http only on this machine. Returns the clean URL or null. */
+export function parseRpcUrl(input: string): string | null {
+  try {
+    const u = new URL(input.trim());
+    const local = u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1");
+    if ((u.protocol !== "https:" && !local) || u.username || u.password || input.length > 512) return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
 
 export function rpcUrl(network: NetworkId, customRpcUrl: string): string {
-  if (network === "custom") return customRpcUrl || NETWORKS["mainnet-beta"].rpcUrl;
+  // Never fall back to mainnet: someone testing on their own node must not end
+  // up signing real transactions because the address was missing.
+  if (network === "custom") {
+    const url = parseRpcUrl(customRpcUrl);
+    if (!url) throw new Error("The custom RPC address is missing or invalid");
+    return url;
+  }
   return NETWORKS[network].rpcUrl;
 }
 
 export function makeConnection(network: NetworkId, customRpcUrl: string): Connection {
   return new Connection(rpcUrl(network, customRpcUrl), { commitment: "confirmed" });
+}
+
+const MAINNET_GENESIS = "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d";
+const genesis = new Map<string, boolean>();
+
+/**
+ * Real money or not? Someone's own server can run any network, so ask it for the
+ * genesis hash. No answer counts as "no": no prices and no swaps on a guess.
+ */
+export async function isMainnet(network: NetworkId, customRpcUrl: string): Promise<boolean> {
+  if (network !== "custom") return network === "mainnet-beta";
+  const url = rpcUrl(network, customRpcUrl);
+  const known = genesis.get(url);
+  if (known !== undefined) return known;
+  try {
+    const answer = (await makeConnection(network, customRpcUrl).getGenesisHash()) === MAINNET_GENESIS;
+    genesis.set(url, answer);
+    return answer;
+  } catch {
+    return false;
+  }
 }
 
 export interface TokenHolding {
@@ -33,23 +72,58 @@ export interface TokenHolding {
   decimals: number;
   symbol: string;
   name: string;
-  logoURI?: string;
   tokenProgram: string;
   ata: string;
   isNft: boolean;
   unverified?: boolean;
+  /** symbol of the well-known token this one pretends to be */
+  imitates?: string;
 }
 
 export async function fetchSolBalance(conn: Connection, owner: string): Promise<number> {
   return conn.getBalance(new PublicKey(owner));
 }
 
-export async function fetchTokenHoldings(conn: Connection, owner: string): Promise<TokenHolding[]> {
+/**
+ * Free public servers refuse "list all token accounts". Reading single accounts
+ * is allowed, so work out where the well-known tokens live and read those.
+ */
+export async function fetchKnownHoldings(conn: Connection, owner: string): Promise<TokenHolding[]> {
+  const ownerPk = new PublicKey(owner);
+  const known = Object.values(KNOWN_TOKENS);
+  const atas = known.map((t) => getAssociatedTokenAddress(new PublicKey(t.mint), ownerPk, TOKEN_PROGRAM_ID));
+  const infos = await conn.getMultipleAccountsInfo(atas, "confirmed");
+  return infos.flatMap((info, i) => {
+    if (!info?.owner.equals(TOKEN_PROGRAM_ID) || info.data.length !== 165) return [];
+    const raw = new DataView(info.data.buffer, info.data.byteOffset, info.data.byteLength).getBigUint64(64, true);
+    if (raw === 0n) return [];
+    const t = known[i];
+    return [
+      {
+        ...t,
+        amount: Number(raw) / 10 ** t.decimals,
+        rawAmount: raw.toString(),
+        tokenProgram: TOKEN_PROGRAM_ID.toBase58(),
+        ata: atas[i].toBase58(),
+        isNft: false,
+        unverified: false,
+      },
+    ];
+  });
+}
+
+/** `complete` is false if the server only let us look up the well-known tokens. */
+export async function fetchTokenHoldings(conn: Connection, owner: string): Promise<{ holdings: TokenHolding[]; complete: boolean }> {
+  // The built-in mainnet server always refuses the full list, after a 3 s wait.
+  if (conn.rpcEndpoint === NETWORKS["mainnet-beta"].rpcUrl) {
+    return { holdings: await fetchKnownHoldings(conn, owner), complete: false };
+  }
   const ownerPk = new PublicKey(owner);
   const results = await Promise.allSettled([
     conn.getParsedTokenAccountsByOwner(ownerPk, { programId: TOKEN_PROGRAM_ID }),
     conn.getParsedTokenAccountsByOwner(ownerPk, { programId: TOKEN_2022_PROGRAM_ID }),
   ]);
+  if (results[0].status === "rejected") return { holdings: await fetchKnownHoldings(conn, owner), complete: false };
   const accounts = results.flatMap((r, i) =>
     r.status === "fulfilled"
       ? r.value.value.map((v) => ({ ...v, program: i === 0 ? TOKEN_PROGRAM_ID : TOKEN_2022_PROGRAM_ID }))
@@ -61,7 +135,7 @@ export async function fetchTokenHoldings(conn: Connection, owner: string): Promi
     const info = acc.account.data.parsed?.info;
     if (!info) continue;
     const amt = info.tokenAmount;
-    if (!amt || amt.uiAmount === 0) continue;
+    if (!amt || amt.amount === "0") continue;
     const mint: string = info.mint;
     const known = KNOWN_TOKENS[mint];
     holdings.push({
@@ -71,7 +145,6 @@ export async function fetchTokenHoldings(conn: Connection, owner: string): Promi
       decimals: amt.decimals,
       symbol: known?.symbol ?? mint.slice(0, 4),
       name: known?.name ?? "Unknown token",
-      logoURI: known?.logoURI,
       tokenProgram: acc.program.toBase58(),
       ata: acc.pubkey.toBase58(),
       isNft: amt.decimals === 0 && amt.amount === "1",
@@ -88,10 +161,11 @@ export async function fetchTokenHoldings(conn: Connection, owner: string): Promi
         const meta = await fetchOnchainMeta(conn, h.mint);
         if (meta?.symbol) h.symbol = meta.symbol;
         if (meta?.name) h.name = meta.name;
+        h.imitates = imitatedToken(h.mint, h.symbol, h.name) ?? undefined;
       }),
   );
 
-  return holdings.sort((a, b) => b.amount - a.amount);
+  return { holdings, complete: results[1].status === "fulfilled" };
 }
 
 // ---- Activity ----
@@ -114,23 +188,13 @@ export async function fetchActivity(conn: Connection, owner: string, limit = 15)
   const sigs = await conn.getSignaturesForAddress(ownerPk, { limit });
   if (sigs.length === 0) return [];
 
-  let parsed: (ParsedTransactionWithMeta | null)[] = [];
-  try {
-    parsed = await conn.getParsedTransactions(
-      sigs.map((s) => s.signature),
-      { maxSupportedTransactionVersion: 0 },
-    );
-  } catch (e) {
-    console.warn("fetchActivity batch failed, falling back to individual requests:", e);
-    try {
-      parsed = await Promise.all(
-        sigs.map((s) => conn.getParsedTransaction(s.signature, { maxSupportedTransactionVersion: 0 }))
-      );
-    } catch (e2) {
-      console.warn("fetchActivity individual requests failed:", e2);
-      parsed = sigs.map(() => null);
-    }
-  }
+  // Version 1 is only read here, never signed. Without it, one v1 payment from
+  // somebody else would make the server refuse the whole list.
+  const read = { maxSupportedTransactionVersion: 1 } as const;
+  const list = sigs.map((s) => s.signature);
+  const parsed: (ParsedTransactionWithMeta | null)[] = await conn
+    .getParsedTransactions(list, read)
+    .catch(() => Promise.all(list.map((s) => conn.getParsedTransaction(s, read).catch(() => null))));
 
   return sigs.map((sig, i) => {
     const base: ActivityItem = {
@@ -144,14 +208,13 @@ export async function fetchActivity(conn: Connection, owner: string, limit = 15)
     };
     const tx = parsed[i];
     if (!tx || !tx.meta) {
-      base.label = "Archived Transaction";
+      base.label = "Transaction";
       return base;
     }
     base.fee = (tx.meta.fee ?? 0) / 1e9;
     try {
       return classify(tx, owner, base);
-    } catch (e) {
-      console.warn("Classification failed:", e);
+    } catch {
       return base;
     }
   });
@@ -200,6 +263,7 @@ function classify(tx: ParsedTransactionWithMeta, owner: string, base: ActivityIt
         label: diff > 0 ? `Received` : `Sent`,
         delta: `${sign}${Math.abs(diff).toLocaleString("en-US", { maximumFractionDigits: 6 })} ${sym}`,
         unverified: !known,
+        isSpam: !known && diff > 0,
         counterparty,
       };
     }
@@ -313,6 +377,16 @@ export async function buildTokenTransfer(
   return tx;
 }
 
+/** Lamports for opening the recipient's token account, 0n if it exists, null if unknown. */
+export async function newTokenAccountCost(conn: Connection, to: string, holding: TokenHolding): Promise<bigint | null> {
+  try {
+    const ata = getAssociatedTokenAddress(new PublicKey(holding.mint), new PublicKey(to), new PublicKey(holding.tokenProgram));
+    return (await conn.getAccountInfo(ata, "confirmed")) ? 0n : 2_039_280n;
+  } catch {
+    return null;
+  }
+}
+
 export async function estimateFee(conn: Connection, tx: Transaction): Promise<number | null> {
   try {
     const fee = await conn.getFeeForMessage(tx.compileMessage(), "confirmed");
@@ -325,8 +399,10 @@ export async function estimateFee(conn: Connection, tx: Transaction): Promise<nu
 export async function waitForSignature(conn: Connection, signature: string, timeoutMs = 45_000): Promise<"confirmed" | "failed" | "timeout"> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    const st = await conn.getSignatureStatuses([signature]);
-    const s = st.value[0];
+    // A failed poll says nothing about the transaction, which is already out.
+    // Reporting it as "not sent" would make people send twice.
+    const st = await conn.getSignatureStatuses([signature]).catch(() => null);
+    const s = st?.value[0];
     if (s) {
       if (s.err) return "failed";
       if (s.confirmationStatus === "confirmed" || s.confirmationStatus === "finalized") return "confirmed";
@@ -346,11 +422,3 @@ export function explorerAddressUrl(addr: string, network: NetworkId): string {
   return `https://solscan.io/account/${addr}${cluster}`;
 }
 
-export function isValidAddress(addr: string): boolean {
-  try {
-    new PublicKey(addr.trim());
-    return true;
-  } catch {
-    return false;
-  }
-}

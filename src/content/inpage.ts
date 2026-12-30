@@ -10,11 +10,13 @@ const CHANNEL_REQ = "solwall#request";
 const CHANNEL_RES = "solwall#response";
 const CHANNEL_EVT = "solwall#event";
 
-let nextId = 1;
+// The page and this script share one world, so another copy (an updated extension
+// next to an open page) must not answer for ours: ids start at a random point.
+let nextId = 1 + Math.floor(Math.random() * 2 ** 40);
 const inflight = new Map<number, { resolve: (v: any) => void; reject: (e: Error) => void }>();
 
 window.addEventListener("message", (event) => {
-  if (event.source !== window) return;
+  if (event.source !== window || event.origin !== window.location.origin) return;
   const data = event.data;
   if (!data) return;
   if (data.channel === CHANNEL_RES) {
@@ -279,15 +281,9 @@ class SolwallProvider {
     }
   }
 
-  /** internal — wired to background broadcasts */
-  _handleEvent(payload: { event: string; data?: any }): void {
-    if (payload.event === "accountChanged") {
-      const pk = payload.data?.publicKey;
-      if (this.isConnected && pk) {
-        this.publicKey = new ProviderPublicKey(pk);
-        this.emit("accountChanged", this.publicKey);
-      }
-    } else if (payload.event === "disconnect") {
+  /** internal — background events for this document */
+  _handleEvent(payload: { event: string }): void {
+    if (payload.event === "disconnect") {
       if (this.isConnected) {
         this.publicKey = null;
         this.isConnected = false;
@@ -311,9 +307,8 @@ const ACCOUNT_FEATURES = ["solana:signAndSendTransaction", "solana:signTransacti
 function standardIcon(): `data:image/svg+xml;base64,${string}` {
   const svg =
     '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' +
-    '<rect width="32" height="32" rx="9" fill="#171208"/>' +
-    '<circle cx="16" cy="14.5" r="7.5" fill="#f5b843"/>' +
-    '<rect x="6" y="21.5" width="20" height="1.6" rx="0.8" fill="#f5b843"/></svg>';
+    '<rect width="32" height="32" rx="7" fill="#f3b33e"/><path d="M8 16a8 8 0 0 1 16 0Z" fill="#211804"/>' +
+    '<path d="M5 18h10v4H5zM17 18h10v4H17zM5 24h6v4H5zM13 24h14v4H13z" fill="#211804"/></svg>';
   return `data:image/svg+xml;base64,${btoa(svg)}`;
 }
 
@@ -426,9 +421,8 @@ class SolwallStandardWallet {
     }
     return out;
   };
-  _handleEvent(payload: { event: string; data?: any }) {
-    if (payload.event === "accountChanged" && this.#account && payload.data?.publicKey) this.#setAccount(payload.data.publicKey);
-    else if (payload.event === "disconnect" && this.#account) this.#setAccount(null);
+  _handleEvent(payload: { event: string }) {
+    if (payload.event === "disconnect" && this.#account) this.#setAccount(null);
   }
 }
 
@@ -461,7 +455,7 @@ function registerStandardWallet(wallet: any): void {
   }
 }
 
-function handleEvent(payload: { event: string; data?: any }): void {
+function handleEvent(payload: { event: string }): void {
   provider._handleEvent(payload);
   standardWallet._handleEvent(payload);
 }

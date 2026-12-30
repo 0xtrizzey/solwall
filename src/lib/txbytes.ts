@@ -8,6 +8,7 @@ import { Message, Transaction, VersionedMessage, VersionedTransaction } from "@s
 // (Using bytes[0] directly misclassifies every signed/placeholder-signed tx,
 // including Jupiter swap transactions, which are always v0.)
 export function isVersionedTransaction(bytes: Uint8Array): boolean {
+  if (bytes[0] === 0x81) return true; // v1 puts its message first
   let offset = 0;
   let count = 0;
   let shift = 0;
@@ -19,6 +20,26 @@ export function isVersionedTransaction(bytes: Uint8Array): boolean {
   } while (byte & 0x80 && offset < 3);
   const messageStart = offset + count * 64;
   return messageStart < bytes.length && (bytes[messageStart] & 0x80) !== 0;
+}
+
+/**
+ * Largest transaction accepted from a page (packet limit is 1232 bytes).
+ * Returns the parsed transaction, or throws a reason that is safe to show.
+ *
+ * Version 1 is refused on purpose: the wallet only advertises legacy and 0, and
+ * v1 carries its fee settings outside the instructions the preview reads.
+ */
+export function parseTransaction(bytes: Uint8Array): VersionedTransaction {
+  if (bytes.length === 0 || bytes.length > 1232) throw new Error("Invalid transaction size");
+  if (bytes[0] === 0x81) throw new Error("Transaction version 1 is not supported");
+  let tx: VersionedTransaction;
+  try {
+    tx = VersionedTransaction.deserialize(bytes);
+  } catch {
+    throw new Error("Invalid transaction");
+  }
+  if (tx.version !== "legacy" && tx.version !== 0) throw new Error("Unsupported transaction version");
+  return tx;
 }
 
 /**
@@ -40,6 +61,11 @@ export function looksLikeTransactionPayload(bytes: Uint8Array): boolean {
   // A compiled message needs a 3-byte header + accounts + a 32-byte blockhash;
   // anything shorter cannot be replayed, and short text is the common case.
   if (bytes.length < 32) return false;
+  // Every versioned message starts with 0x80 | version. Parsing only the versions
+  // this library knows would wave through a newer one (v1 = 0x81), whose signature
+  // is just as replayable. No UTF-8 text can start with 0x80–0xBF, so refusing the
+  // whole range costs nothing.
+  if (bytes[0] >= 0x80 && bytes[0] <= 0xbf) return true;
   try {
     VersionedTransaction.deserialize(bytes);
     return true;

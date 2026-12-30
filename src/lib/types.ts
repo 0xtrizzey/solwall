@@ -42,9 +42,16 @@ export interface VaultSecrets {
   wallets: VaultWallet[];
   connectedSites?: Record<string, { pubkey: string; connectedAt: number }>;
   addressBook?: AddressBookEntry[];
+  /** names, public addresses and the selection; inside the vault since 1.1 */
+  meta?: VaultMeta;
 }
 
-// ---- Public metadata (unencrypted, drives UI) ----
+export interface VaultMeta {
+  wallets: WalletMeta[];
+  active: { walletId: string; pubkey: string } | null;
+}
+
+// ---- Public metadata (never contains secrets, drives UI) ----
 
 export interface AccountMeta {
   /** derivation index, or -1 for imported */
@@ -65,16 +72,19 @@ export interface AddressBookEntry {
   name: string;
 }
 
-export interface PublicState {
-  wallets: WalletMeta[];
-  active: { walletId: string; pubkey: string } | null;
+/** Preferences: the only wallet data stored unencrypted. */
+export interface Preferences {
   network: NetworkId;
   customRpcUrl: string;
   autoLockMinutes: number;
   /** ISO 4217 code for value display, e.g. "USD", "EUR". */
   fiat: string;
-  hideNfts: boolean;
 }
+
+/** What the UI sees. Wallets and the active account are empty while locked. */
+export type PublicState = Preferences & VaultMeta;
+
+export const AUTO_LOCK_MINUTES = [5, 15, 60, 240] as const;
 
 export interface Snapshot {
   hasVault: boolean;
@@ -118,7 +128,6 @@ export type BgRequest =
   | { type: "setNetwork"; network: NetworkId; customRpcUrl?: string }
   | { type: "setAutoLock"; minutes: number }
   | { type: "setFiat"; fiat: string }
-  | { type: "setHideNfts"; hidden: boolean }
   | { type: "changePassword"; oldPassword: string; newPassword: string }
   | { type: "addAddress"; address: string; name: string }
   | { type: "removeAddress"; address: string }
@@ -145,10 +154,11 @@ export type DappMethod =
   | "signIn"
   | "getNetwork";
 
+/** Everything a page sends is unknown until checked. */
 export interface DappParams {
-  messageB64?: string;
-  txsB64?: string[];
-  signInInput?: SolanaSignInInput;
+  messageB64?: unknown;
+  txsB64?: unknown;
+  signInInput?: unknown;
 }
 
 export type BgResponse<T = unknown> = { ok: true; data: T } | { ok: false; error: string };
@@ -157,4 +167,6 @@ export const STORAGE_KEYS = {
   vault: "solwall.vault",
   pub: "solwall.pub",
   session: "solwall.session",
+  /** documents that hold a live connection, so events reach only them */
+  peers: "solwall.peers",
 } as const;
