@@ -10,6 +10,7 @@ Descriptions are kept general because 1.0 is still installed in places. **If you
 |---|---|---|---|---|
 | High | Transaction preview | Several ways to lose funds were not shown before signing | Preview rebuilt on balances and ownership before and after; everything unproven is marked as such | `tests/preview.test.ts` |
 | High | Swap | The check of the swap service's transaction let some cases through when it could not decide | Stops unless the simulation proves the shown result | `tests/preview.test.ts` |
+| High | Sending | A lost connection could make a sent transfer look like one that was not sent | The signature is looked up; only a clear refusal counts as not sent | `tests/background.test.ts` |
 | High | Messages | Newer transaction formats could be passed off as text | The whole range of versioned formats is refused | `tests/signmessage.test.ts` |
 | Medium | Locking | A write running at the moment of locking could restore the unlocked state | Each write checks that no lock came in between | `tests/background.test.ts` |
 | Medium | Data on disk | Addresses, account names, contacts and connected sites were readable without the password | Encrypted, existing wallets are converted on unlock | `tests/background.test.ts` |

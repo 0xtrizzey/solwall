@@ -224,6 +224,8 @@ function classify(tx: ParsedTransactionWithMeta, owner: string, base: ActivityIt
   const keys = tx.transaction.message.accountKeys;
   const idx = keys.findIndex((k) => k.pubkey.toBase58() === owner);
   const meta = tx.meta!;
+  // Spam is what strangers send. Whatever this account signed is its own doing.
+  const signedByOwner = idx >= 0 && keys[idx].signer;
 
   // Token balance change for owner?
   const preTok = (meta.preTokenBalances ?? []).filter((b) => b.owner === owner);
@@ -263,7 +265,7 @@ function classify(tx: ParsedTransactionWithMeta, owner: string, base: ActivityIt
         label: diff > 0 ? `Received` : `Sent`,
         delta: `${sign}${Math.abs(diff).toLocaleString("en-US", { maximumFractionDigits: 6 })} ${sym}`,
         unverified: !known,
-        isSpam: !known && diff > 0,
+        isSpam: !known && diff > 0 && !signedByOwner,
         counterparty,
       };
     }
@@ -320,7 +322,7 @@ function classify(tx: ParsedTransactionWithMeta, owner: string, base: ActivityIt
         }
       }
 
-      const isSpam = diff > 0 && Math.abs(diff) < 0.005;
+      const isSpam = diff > 0 && Math.abs(diff) < 0.005 && !signedByOwner;
 
       return {
         ...base,

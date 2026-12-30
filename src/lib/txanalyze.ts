@@ -423,7 +423,10 @@ export function assertSwapMatches(a: TxAnalysis, want: { inMint: string; outMint
   if (a.dangers.length > 0) {
     throw new SecurityError(`Stopped: the swap transaction does more than swap. ${a.dangers[0]} Nothing was sent.`);
   }
-  const change = (mint: string) => a.changes.find((c) => c.mint === (mint === WSOL_MINT ? "SOL" : mint))?.raw ?? 0n;
+  const raw = (mint: string) => a.changes.find((c) => c.mint === mint)?.raw ?? 0n;
+  // Swaps wrap and unwrap SOL on the way, so native and wrapped count as one sum.
+  // Looking at native SOL alone would let wrapped SOL leave the wallet unnoticed.
+  const change = (mint: string) => (mint === WSOL_MINT ? raw("SOL") + raw(WSOL_MINT) : raw(mint));
   const solIn = want.inMint === WSOL_MINT ? want.inRaw : 0n;
   if (-change(WSOL_MINT) > solIn + SWAP_SOL_OVERHEAD || (want.inMint !== WSOL_MINT && -change(want.inMint) > want.inRaw)) {
     throw new SecurityError("Stopped: the swap would take more than the amount you entered. Nothing was sent.");

@@ -28,9 +28,6 @@ export function friendlyTxError(e: unknown): string {
   if (/\b(403|429)\b/.test(raw) || /forbidden|rate.?limit|too many requests/i.test(raw)) {
     return "The network is rate-limiting requests. Add a custom RPC in Settings and try again.";
   }
-  if (/failed to fetch|networkerror|load failed|err_/i.test(raw) || /\btimed? ?out\b/i.test(raw)) {
-    return "The network didn't answer, so it's unclear whether this was sent. Check Activity before you try again.";
-  }
   if (/insufficient|0x1\b|debit an account/i.test(raw)) {
     return "Insufficient balance for this transaction, including network fees.";
   }

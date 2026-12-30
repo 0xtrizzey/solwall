@@ -1,7 +1,7 @@
 // Attacks against the background service worker, through its real entry point.
-import { mockChrome, PASSWORD, suite, tick } from "./helpers";
+import { mockChrome, net, PASSWORD, suite, tick } from "./helpers";
 const env = mockChrome();
-import { Keypair, SystemProgram, Transaction, TransactionMessage, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction, TransactionMessage, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { approvalWindowClosed, handleMessage, lockNow, newMnemonic } from "../src/background/handlers";
@@ -121,6 +121,27 @@ const APP = "https://app.example";
   for (const [n, p] of Object.entries({ "not a list": "x", empty: [], number: [5], garbage: ["AAAA"], oversized: ["A".repeat(5000)], "version 1": [v1tx], "51 items": Array(51).fill(v0) })) {
     t.check(!(await page(APP, "signTransaction", { txsB64: p })).ok, `transaction input "${n}" is refused`);
   }
+
+  // ---- lost answers ----
+  const answers = async (reply: () => Promise<Response>) => {
+    net.reply = reply;
+    const viaPopup = await popup({ type: "signAndSend", txB64: v0own });
+    const viaPage = await answer(page(APP, "signAndSendTransaction", { txsB64: [v0] }));
+    return [viaPopup, viaPage];
+  };
+  const v0own = wire(new TransactionMessage({ payerKey: new PublicKey(other), recentBlockhash: blockhash, instructions: [] }).compileToV0Message());
+  const http = (status: number, body: unknown) => async () => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  const lost = [
+    await answers(async () => { throw new TypeError("Failed to fetch"); }),
+    await answers(http(504, "gateway timeout")),
+  ].flat();
+  t.check(lost.every((r) => r.ok && bs58.decode(r.data.signature).length === 64), "a lost answer yields the signature to look up, not a failure");
+  t.check(lost[1].data.signature === bs58.encode(back.signatures[0]), "that signature is the one of the transaction");
+  const no = [
+    await answers(http(200, { jsonrpc: "2.0", id: "1", error: { code: -32002, message: "Transaction simulation failed: insufficient funds" } })),
+    await answers(http(403, "blocked")),
+  ].flat();
+  t.check(no.every((r) => !r.ok), "a clear refusal stays an error");
 
   // ---- approval windows ----
   const closing = page(APP, "signMessage", { messageB64: b64FromBytes(text) });

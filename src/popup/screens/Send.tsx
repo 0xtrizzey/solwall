@@ -2,14 +2,13 @@ import { useMemo, useState } from "react";
 import { b64FromBytes, formatRaw, parseAmount, rawToText, truncateAddress } from "../../lib/format";
 import { buildSolTransfer, buildTokenTransfer, estimateFee, makeConnection, newTokenAccountCost, waitForSignature } from "../../lib/rpc";
 import { checkRecipient, parseAddress, type RecipientNote } from "../../lib/recipient";
-import { friendlyRpcError, friendlyTxError } from "../../lib/errors";
+import { friendlyRpcError } from "../../lib/errors";
 import type { Snapshot } from "../../lib/types";
 import { usePortfolio, type Asset } from "../balances";
-import { bg } from "../bg";
 import { AmountCard, Btn, Check, Coin, Field, FullAddress, KV, Note, Sheet, SubHeader, Unverified } from "../components";
 import { IconContacts } from "../icons";
 import { useFiat } from "./Home";
-import { Result, type Outcome } from "./Result";
+import { Result, signAndSend, type Outcome } from "./Result";
 
 /** Kept back by "Max" so the account can still pay fees and stay open. */
 const SOL_RESERVE = 1_000_000n;
@@ -95,13 +94,15 @@ export function Send({ snap, nav, query }: { snap: Snapshot; nav: (r: string) =>
     try {
       const tx = await build(r); // fresh blockhash
       const bytes = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
-      const { signature } = await bg<{ signature: string }>({ type: "signAndSend", txB64: b64FromBytes(new Uint8Array(bytes)) });
+      const sent = await signAndSend(b64FromBytes(new Uint8Array(bytes)));
+      if ("status" in sent) return setOutcome(sent);
+      const { signature } = sent;
       setOutcome({ status: "pending", signature });
       const status = await waitForSignature(makeConnection(snap.pub.network, snap.pub.customRpcUrl), signature);
       setOutcome({ status, signature });
       void reload();
     } catch (e) {
-      setOutcome({ status: "error", error: friendlyTxError(e) });
+      setOutcome({ status: "error", error: friendlyRpcError(e) }); // nothing was signed yet
     }
   };
 

@@ -1,17 +1,16 @@
 import { useEffect, useState } from "react";
 import { bytesFromB64, formatAmount, formatRaw, parseAmount, rawToText } from "../../lib/format";
-import { getQuote, getSwapTransaction, SLIPPAGE_BPS, type SwapQuote } from "../../lib/jupiter";
+import { getQuote, getSwapTransaction, impactAccepted, SLIPPAGE_BPS, type SwapQuote } from "../../lib/jupiter";
 import { makeConnection, waitForSignature } from "../../lib/rpc";
 import { analyzeTransactions, assertSwapMatches, SecurityError } from "../../lib/txanalyze";
 import { KNOWN_TOKENS, WSOL_MINT } from "../../lib/tokens";
-import { friendlyRpcError, friendlyTxError } from "../../lib/errors";
+import { friendlyRpcError } from "../../lib/errors";
 import type { Snapshot } from "../../lib/types";
 import { usePortfolio } from "../balances";
-import { bg } from "../bg";
 import { AmountCard, Btn, Check, Coin, Empty, KV, Note, Sheet, SubHeader } from "../components";
 import { IconCheck, IconSwap } from "../icons";
 import { useFiat } from "./Home";
-import { Result, type Outcome } from "./Result";
+import { Result, signAndSend, type Outcome } from "./Result";
 
 const TOKENS = [
   { mint: WSOL_MINT, symbol: "SOL", name: "Solana", decimals: 9 },
@@ -32,7 +31,7 @@ export function Swap({ snap, nav, query }: { snap: Snapshot; nav: (r: string) =>
   const [quote, setQuote] = useState<SwapQuote | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<"from" | "to" | null>(null);
-  const [accepted, setAccepted] = useState(false);
+  const [acceptedImpact, setAcceptedImpact] = useState(0);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ summary: string; outcome: Outcome } | null>(null);
 
@@ -48,7 +47,7 @@ export function Swap({ snap, nav, query }: { snap: Snapshot; nav: (r: string) =>
   useEffect(() => {
     setQuote(null);
     setError(null);
-    setAccepted(false);
+    setAcceptedImpact(0);
     if (!mainnet || busy || done || raw == null || raw === 0n || tooMuch) return;
     let live = true;
     let timer = 0;
@@ -91,12 +90,14 @@ export function Swap({ snap, nav, query }: { snap: Snapshot; nav: (r: string) =>
       const txB64 = await getSwapTransaction(q, me);
       const analysis = await analyzeTransactions(conn, [bytesFromB64(txB64)], me);
       assertSwapMatches(analysis, { inMint: q.inputMint, outMint: q.outputMint, inRaw: q.inRaw, minOutRaw: q.minOutRaw });
-      const { signature } = await bg<{ signature: string }>({ type: "signAndSend", txB64 });
+      const sent = await signAndSend(txB64);
+      if ("status" in sent) return setDone({ summary, outcome: sent });
+      const { signature } = sent;
       setDone({ summary, outcome: { status: "pending", signature } });
       setDone({ summary, outcome: { status: await waitForSignature(conn, signature, 60_000), signature } });
       void reload();
     } catch (e) {
-      setDone({ summary, outcome: { status: "error", error: e instanceof SecurityError ? e.message : friendlyTxError(e) } });
+      setDone({ summary, outcome: { status: "error", error: e instanceof SecurityError ? e.message : friendlyRpcError(e) } }); // nothing was signed yet
     } finally {
       setBusy(false);
     }
@@ -115,6 +116,7 @@ export function Swap({ snap, nav, query }: { snap: Snapshot; nav: (r: string) =>
     setPicker(null);
   };
   const impact = quote?.priceImpactPct ?? 0;
+  const accepted = impactAccepted(acceptedImpact, impact);
 
   return (
     <div className="screen">
@@ -162,7 +164,7 @@ export function Swap({ snap, nav, query }: { snap: Snapshot; nav: (r: string) =>
             {impact >= 3 && (
               <>
                 <Note tone="danger">You'd lose about {impact.toFixed(1)}% to the price impact because there is little of this token for sale. Try a smaller amount.</Note>
-                <Check checked={accepted} onChange={setAccepted}>
+                <Check checked={accepted} onChange={(on) => setAcceptedImpact(on ? impact : 0)}>
                   Swap at this price anyway
                 </Check>
               </>

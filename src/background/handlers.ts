@@ -3,7 +3,7 @@
 // only in chrome.storage.session (memory-only) and are wiped on lock,
 // auto-lock alarm, or browser exit.
 
-import { Connection, Keypair, PublicKey, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, SendTransactionError, Transaction, VersionedTransaction } from "@solana/web3.js";
 import {
   createEncryptedVault,
   openVault,
@@ -317,6 +317,24 @@ function signTxBytes(kp: Keypair, txBytes: Uint8Array): Uint8Array {
   const tx = Transaction.from(txBytes);
   tx.partialSign(kp);
   return new Uint8Array(tx.serialize({ requireAllSignatures: false, verifySignatures: false }));
+}
+
+/**
+ * Send a signed transaction and return its signature.
+ *
+ * Only a clear refusal is an error. If the answer got lost, the transaction may
+ * be on its way, so the caller gets the signature (known before sending) and
+ * looks it up. Calling that a failure would make people send the same money twice.
+ */
+async function broadcast(signed: Uint8Array): Promise<string> {
+  const conn = await activeConnection();
+  try {
+    return await conn.sendRawTransaction(signed, { skipPreflight: false, maxRetries: 3 });
+  } catch (e) {
+    const refused = e instanceof SendTransactionError || (e instanceof Error && /^4(?!08)\d\d /.test(e.message));
+    if (refused) throw e;
+    return bs58.encode(VersionedTransaction.deserialize(signed).signatures[0]);
+  }
 }
 
 async function activeConnection(): Promise<Connection> {
@@ -683,9 +701,7 @@ export async function handleMessage(
         if (!secrets.meta.active) throw new Error("No active account");
         const kp = keypairFor(secrets, secrets.meta.active.pubkey);
         const signed = signTxBytes(kp, bytesFromB64(msg.txB64));
-        const conn = await activeConnection();
-        const sig = await conn.sendRawTransaction(signed, { skipPreflight: false, maxRetries: 3 });
-        return ok({ signature: sig });
+        return ok({ signature: await broadcast(signed) });
       }
 
       case "revokeSite":
@@ -923,7 +939,7 @@ async function resolveApproval(id: string, approved: boolean, chosenPubkey?: str
     if (payload.send) {
       let signature: string;
       try {
-        signature = await (await activeConnection()).sendRawTransaction(signed[0], { skipPreflight: false, maxRetries: 3 });
+        signature = await broadcast(signed[0]);
       } catch (e) {
         // The raw RPC error can contain the user's private endpoint.
         throw new Error(friendlyTxError(e));

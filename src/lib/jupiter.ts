@@ -16,6 +16,13 @@ export interface SwapQuote {
 const BASE = "https://lite-api.jup.ag/swap/v1";
 export const SLIPPAGE_BPS = 50;
 
+/**
+ * Does the consent given at one price impact still cover the current one? The
+ * price refreshes while the box is ticked. Half a point is noise, more is a new
+ * decision. Zero means no consent was given.
+ */
+export const impactAccepted = (accepted: number, now: number) => accepted > 0 && now <= accepted + 0.5;
+
 /** Validate a quote response against the request. Exported for tests. */
 export function parseQuote(json: any, inputMint: string, outputMint: string, rawAmount: bigint): SwapQuote {
   const int = (v: unknown) => (typeof v === "string" && /^\d{1,20}$/.test(v) ? BigInt(v) : null);

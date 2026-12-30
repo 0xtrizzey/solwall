@@ -54,6 +54,27 @@ const limited = (owner = TOKEN_PROGRAM_ID) =>
   t.check(asked[0] === 1, "version 1 payments are read");
   t.check(items.length === 2 && items[0].fee === 0 && items[1].fee === 0.000005, "one unreadable transaction doesn't blank the rest of the history");
 
+  // Tokens you bought are yours, the same tokens from a stranger are spam.
+  const strange = Keypair.generate().publicKey.toBase58();
+  const incoming = (signer: boolean, token: boolean) =>
+    ({
+      getSignaturesForAddress: async () => [{ signature: "s", blockTime: 1, err: null }],
+      getParsedTransactions: async () => [
+        {
+          meta: {
+            fee: 5000,
+            preBalances: [1e9, 0],
+            postBalances: signer ? [1e9 + 2_039_280, 0] : [1e9 - 5000, 1000],
+            postTokenBalances: token ? [{ accountIndex: 1, mint: strange, owner: me.toBase58(), uiTokenAmount: { uiAmount: 5 } }] : [],
+          },
+          transaction: { message: { accountKeys: signer ? [{ pubkey: me, signer: true }] : [{ pubkey: USDC, signer: true }, { pubkey: me, signer: false }], instructions: [] } },
+        },
+      ],
+    }) as any;
+  const spam = async (signer: boolean, token: boolean) => (await fetchActivity(incoming(signer, token), me.toBase58()))[0].isSpam;
+  t.check((await spam(false, true)) && (await spam(false, false)), "ATTACK unknown tokens and dust from a stranger are hidden");
+  t.check(!(await spam(true, true)) && !(await spam(true, false)), "what this account signed itself is never hidden");
+
   const usdc = Object.values(KNOWN_TOKENS).find((k) => k.symbol === "USDC")!.mint;
   const asks: string[] = [];
   globalThis.fetch = (async (u: string) => {

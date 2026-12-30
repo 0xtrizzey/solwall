@@ -4,7 +4,7 @@ import { Keypair, NONCE_ACCOUNT_LENGTH, PublicKey, SystemProgram, TransactionIns
 import { analyzeTransactions, assertSwapMatches, SecurityError, type TxAnalysis } from "../src/lib/txanalyze";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, transferCheckedInstruction } from "../src/lib/spl";
 import { WSOL_MINT } from "../src/lib/tokens";
-import { parseQuote } from "../src/lib/jupiter";
+import { impactAccepted, parseQuote } from "../src/lib/jupiter";
 
 const t = suite("PREVIEW");
 const me = Keypair.generate().publicKey;
@@ -110,6 +110,11 @@ const has = (a: TxAnalysis, re: RegExp) => a.dangers.some((d) => re.test(d));
   t.check(stopped({ changes: [ch("SOL", -1_000_000_000n), ch(usdc, 5n)] }, buy), "ATTACK swap that pays out dust is stopped");
   t.check(stopped({ changes: [...good, ch(JUP, -1n)] }, buy), "ATTACK swap taking a third token is stopped");
   t.check(stopped({ changes: good, dangers: ["x"] }, buy), "ATTACK swap that adds an approval is stopped");
+  const sell = { inMint: usdc, outMint: WSOL_MINT, inRaw: 2_000_000n, minOutRaw: 33_083_190n };
+  t.check(stopped({ changes: [...good, ch(WSOL_MINT, -20_000_000_000n)] }, buy), "ATTACK swap that also takes wrapped SOL is stopped");
+  t.check(stopped({ changes: [ch("SOL", 34_000_000n), ch(WSOL_MINT, -20_000_000_000n), ch(usdc, -2_000_000n)] }, sell), "ATTACK selling for SOL while wrapped SOL is taken is stopped");
+  t.check(stopped({ changes: [ch(usdc, -2_000_000n), ch(JUP, 9n), ch(WSOL_MINT, -1n)] }, { inMint: usdc, outMint: JUP, inRaw: 2_000_000n, minOutRaw: 9n }), "ATTACK token swap taking wrapped SOL is stopped");
+  t.check(!stopped({ changes: [ch("SOL", 26_080_356_490n), ch(WSOL_MINT, -26_045_622_828n), ch(usdc, -2_000_000n)] }, sell), "honest swap that unwraps SOL the user held passes");
   const q = { inputMint: WSOL_MINT, outputMint: usdc, inAmount: "1000", outAmount: "60000", slippageBps: 50, otherAmountThreshold: "1" };
   t.check(parseQuote(q, WSOL_MINT, usdc, 1000n).minOutRaw === 59_700n, "minimum payout is computed here, not taken from the API");
   for (const [n, bad] of Object.entries({ "larger input": { inAmount: "9000" }, "other token": { outputMint: JUP }, "higher slippage": { slippageBps: 5000 }, "non-number": { outAmount: "1e9" } })) {
@@ -117,6 +122,7 @@ const has = (a: TxAnalysis, re: RegExp) => a.dangers.some((d) => re.test(d));
     try { parseQuote({ ...q, ...bad }, WSOL_MINT, usdc, 1000n); } catch { threw = true; }
     t.check(threw, `ATTACK quote with ${n} is refused`);
   }
+  t.check(impactAccepted(3.1, 3.4) && !impactAccepted(3.1, 45) && !impactAccepted(0, 0), "consent to a 3% loss does not cover a 45% loss");
   void ASSOCIATED_TOKEN_PROGRAM_ID;
   t.done();
 })();

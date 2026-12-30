@@ -1,6 +1,15 @@
 import { webcrypto } from "node:crypto";
 (globalThis as any).crypto ??= webcrypto;
 
+// web3.js keeps the `fetch` it finds while loading, so tests swap this one. It
+// refuses by default: no test may reach a real server.
+export const net = {
+  reply: async (): Promise<Response> => {
+    throw new TypeError("Failed to fetch");
+  },
+};
+globalThis.fetch = (() => net.reply()) as typeof fetch;
+
 export function suite(name: string) {
   let failed = 0;
   return {
