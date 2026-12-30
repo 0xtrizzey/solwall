@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { Component, useEffect, type ReactNode } from "react";
 import { truncateAddress } from "../lib/format";
 import type { Snapshot } from "../lib/types";
-import { ToastHost } from "./components";
-import { IconActivity, IconChevronD, IconGear, IconGem, IconWallet, Logo } from "./icons";
-import { useRoute, useStore } from "./store";
 import { bg } from "./bg";
+import { Avatar, Btn, Empty, ToastHost } from "./components";
+import { IconChevronD, IconCopy, IconHistory, IconImage, IconSettings, IconWallet, Logo } from "./icons";
+import { useCopy, useRoute, useStore } from "./store";
 import { Accounts } from "./screens/Accounts";
 import { Activity } from "./screens/Activity";
 import { Approval } from "./screens/Approval";
@@ -17,26 +17,73 @@ import { Settings } from "./screens/Settings";
 import { Swap } from "./screens/Swap";
 import { Unlock } from "./screens/Unlock";
 
-export function App() {
-  const { snap } = useStore();
-  const [route, nav] = useRoute();
+const TABS = [
+  { path: "/", label: "Wallet", Icon: IconWallet },
+  { path: "/activity", label: "Activity", Icon: IconHistory },
+  { path: "/collectibles", label: "Collectibles", Icon: IconImage },
+  { path: "/settings", label: "Settings", Icon: IconSettings },
+];
 
+export function App() {
+  // Real input keeps the wallet unlocked; background traffic does not.
   useEffect(() => {
-    let lastHeartbeat = Date.now();
+    let last = 0;
     const ping = () => {
-      const now = Date.now();
-      if (now - lastHeartbeat > 30000) {
-        lastHeartbeat = now;
-        bg({ type: "heartbeat" }).catch(() => {});
-      }
+      if (Date.now() - last < 30_000) return;
+      last = Date.now();
+      bg({ type: "heartbeat" }).catch(() => {});
     };
-    window.addEventListener("mousemove", ping);
+    window.addEventListener("pointermove", ping);
     window.addEventListener("keydown", ping);
     return () => {
-      window.removeEventListener("mousemove", ping);
+      window.removeEventListener("pointermove", ping);
       window.removeEventListener("keydown", ping);
     };
   }, []);
+
+  return (
+    <>
+      <Rescue>
+        <Screen />
+      </Rescue>
+      <ToastHost />
+    </>
+  );
+}
+
+/** A bug in one screen must not leave a blank wallet, least of all after sending. */
+class Rescue extends Component<{ children: ReactNode }, { broken: boolean }> {
+  state = { broken: false };
+  static getDerivedStateFromError = () => ({ broken: true });
+  render() {
+    if (!this.state.broken) return this.props.children;
+    return (
+      <div className="screen">
+        <Empty
+          title="This screen stopped working"
+          action={
+            <Btn
+              onClick={() => {
+                location.hash = "/";
+                location.reload();
+              }}
+            >
+              Reload wallet
+            </Btn>
+          }
+        >
+          Your funds and keys are not affected. If you were sending something, check Activity before you send it again.
+        </Empty>
+      </div>
+    );
+  }
+}
+
+function Screen() {
+  const { snap } = useStore();
+  const [route, nav] = useRoute();
+  const [path, search] = route.split("?");
+  const query = new URLSearchParams(search ?? "");
 
   if (!snap) {
     return (
@@ -45,80 +92,55 @@ export function App() {
       </div>
     );
   }
+  const approval = path.startsWith("/approve/") ? path.slice("/approve/".length) : null;
+  if (!snap.hasVault) return <Onboarding route={path} nav={nav} />;
+  if (snap.locked || !snap.pub.active) return <Unlock reason={approval ? "Unlock to see what the website is asking for." : undefined} />;
+  if (approval) return <Approval key={approval} snap={snap} id={approval} />;
 
-  const [path, queryString] = route.split("?");
-  const query = new URLSearchParams(queryString ?? "");
+  // Remount on account change so no screen keeps the previous account's state.
+  const key = `${snap.pub.active.pubkey}|${snap.pub.network}`;
+  if (path === "/send") return <Send key={key} snap={snap} nav={nav} query={query} />;
+  if (path === "/receive") return <Receive snap={snap} nav={nav} />;
+  if (path === "/swap") return <Swap key={key} snap={snap} nav={nav} query={query} />;
+  if (path === "/accounts") return <Accounts snap={snap} nav={nav} />;
 
-  // dApp approval windows route here; unlock first if needed.
-  if (path.startsWith("/approve/")) {
-    if (!snap.hasVault) return wrap(<Onboarding />);
-    if (snap.locked) return wrap(<Unlock />);
-    return wrap(<Approval snap={snap} id={path.slice("/approve/".length)} />);
-  }
-
-  if (!snap.hasVault) return wrap(<Onboarding />);
-  if (snap.locked) return wrap(<Unlock />);
-  if (!snap.pub.active) return wrap(<Onboarding />);
-
-  if (path === "/send") return wrap(<Send snap={snap} nav={nav} query={query} />);
-  if (path === "/receive") return wrap(<Receive snap={snap} nav={nav} />);
-  if (path === "/swap") return wrap(<Swap snap={snap} nav={nav} />);
-  if (path === "/accounts") return wrap(<Accounts snap={snap} nav={nav} />);
-
-  const tab = path === "/activity" ? "activity" : path === "/collectibles" ? "collectibles" : path === "/settings" ? "settings" : "home";
-
-  return wrap(
-    <div className="shell">
-      <TopBar snap={snap} nav={nav} />
-      <main className="shell-main">
-        {tab === "home" && <Home snap={snap} nav={nav} />}
-        {tab === "activity" && <Activity snap={snap} />}
-        {tab === "collectibles" && <Collectibles snap={snap} />}
-        {tab === "settings" && <Settings snap={snap} nav={nav} />}
+  const tab = TABS.find((t) => t.path === path) ?? TABS[0];
+  const account = (network: string | null) => <AccountButton snap={snap} nav={nav} network={network} />;
+  return (
+    <div className="screen">
+      <main className="main">
+        {tab.path === "/" && <Home key={key} snap={snap} nav={nav} header={account} />}
+        {tab.path === "/activity" && <Activity key={key} snap={snap} nav={nav} />}
+        {tab.path === "/collectibles" && <Collectibles key={key} snap={snap} />}
+        {tab.path === "/settings" && <Settings snap={snap} nav={nav} open={query.get("open")} />}
       </main>
-      <nav className="bottom-nav" aria-label="Main">
-        <NavBtn label="Wallet" active={tab === "home"} onClick={() => nav("/")} icon={<IconWallet size={20} />} />
-        <NavBtn label="Activity" active={tab === "activity"} onClick={() => nav("/activity")} icon={<IconActivity size={20} />} />
-        <NavBtn label="Items" active={tab === "collectibles"} onClick={() => nav("/collectibles")} icon={<IconGem size={20} />} />
-        <NavBtn label="Settings" active={tab === "settings"} onClick={() => nav("/settings")} icon={<IconGear size={20} />} />
+      <nav className="tabs" aria-label="Main">
+        {TABS.map(({ path: p, label, Icon }) => (
+          <button type="button" key={p} aria-current={p === tab.path ? "page" : undefined} onClick={() => nav(p)}>
+            <Icon size={22} />
+            {label}
+          </button>
+        ))}
       </nav>
-    </div>,
+    </div>
   );
 }
 
-function wrap(children: React.ReactNode) {
-  return (
-    <>
-      {children}
-      <ToastHost />
-    </>
-  );
-}
-
-function TopBar({ snap, nav }: { snap: Snapshot; nav: (r: string) => void }) {
+function AccountButton({ snap, nav, network }: { snap: Snapshot; nav: (r: string) => void; network: string | null }) {
+  const copy = useCopy();
   const active = snap.pub.active!;
-  const wallet = snap.pub.wallets.find((w) => w.id === active.walletId);
-  const account = wallet?.accounts.find((a) => a.pubkey === active.pubkey);
-  const network = snap.pub.network;
-
+  const account = snap.pub.wallets.find((w) => w.id === active.walletId)?.accounts.find((a) => a.pubkey === active.pubkey);
   return (
-    <header className="top-bar">
-      <button className="account-chip" onClick={() => nav("/accounts")} title={active.pubkey}>
-        <span className="account-chip-dot" aria-hidden />
-        <span className="account-chip-name">{account?.name ?? "Account"}</span>
-        <span className="account-chip-addr mono">{truncateAddress(active.pubkey, 3)}</span>
-        <IconChevronD size={13} />
+    <div className="account-bar">
+      <button type="button" onClick={() => nav("/accounts")} aria-label={`${account?.name}, switch account`}>
+        <Avatar pubkey={active.pubkey} size={32} />
+        <strong>{account?.name}</strong>
+        <IconChevronD size={16} />
       </button>
-      {network !== "mainnet-beta" && <span className={`net-pill net-${network}`}>{network === "custom" ? "custom RPC" : network}</span>}
-    </header>
-  );
-}
-
-function NavBtn({ label, icon, active, onClick }: { label: string; icon: React.ReactNode; active: boolean; onClick: () => void }) {
-  return (
-    <button className={`nav-btn ${active ? "active" : ""}`} onClick={onClick} aria-current={active ? "page" : undefined}>
-      {icon}
-      <span>{label}</span>
-    </button>
+      {network && <span className="network">{network}</span>}
+      <button type="button" className="chip address-chip" onClick={() => void copy(active.pubkey, "Address copied")} aria-label="Copy address">
+        {truncateAddress(active.pubkey)} <IconCopy size={14} />
+      </button>
+    </div>
   );
 }

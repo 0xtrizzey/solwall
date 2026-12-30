@@ -1,4 +1,4 @@
-// Branded QR render — dark modules on the wallet's ivory, rounded dots.
+// QR code: dark on light with a quiet zone, because scanners need the contrast.
 
 import qrcode from "qrcode-generator";
 import { useMemo } from "react";
@@ -23,9 +23,9 @@ export function QrCode({ value, size = 208 }: { value: string; size?: number }) 
   }, [value, size]);
 
   return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="qr" role="img" aria-label="Address QR code">
-      <rect width={size} height={size} rx={16} fill="#f2ede3" />
-      <path d={svg.path} fill="#171208" />
+    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} role="img" aria-label="Address QR code">
+      <rect width={size} height={size} fill="#fff" />
+      <path d={svg.path} fill="#121110" />
     </svg>
   );
 }

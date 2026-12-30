@@ -1,202 +1,227 @@
-// Single inline icon set — 1.75px stroke, 24px viewBox, sized via prop.
+// Icons from Lucide (https://lucide.dev, ISC License), copied so the extension
+// needs no icon package. One size system, one stroke width.
 
-import type { SVGProps } from "react";
+import type { ReactNode } from "react";
 
-type P = SVGProps<SVGSVGElement> & { size?: number };
-
-function base({ size = 20, ...rest }: P) {
-  return {
-    width: size,
-    height: size,
-    viewBox: "0 0 24 24",
-    fill: "none",
-    stroke: "currentColor",
-    strokeWidth: 1.75,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-    ...rest,
-  };
+interface P {
+  size?: number;
 }
 
-export const IconWallet = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2" />
-    <path d="M3 7v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-6a2 2 0 0 0-2-2H5a2 2 0 0 1-2-2Z" />
-    <circle cx="16.5" cy="14" r="1.1" fill="currentColor" stroke="none" />
-  </svg>
-);
+const icon = (body: ReactNode) =>
+  function Icon({ size = 20 }: P) {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        {body}
+      </svg>
+    );
+  };
 
-export const IconActivity = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M3 12h4l3-8 4 16 3-8h4" />
-  </svg>
+export const IconWallet = icon(
+  <>
+    <path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1" />
+    <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+  </>,
 );
-
-export const IconGem = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M6 3h12l4 6-10 12L2 9Z" />
-    <path d="M2 9h20M9.5 3 8 9l4 12M14.5 3 16 9l-4 12" />
-  </svg>
+export const IconHistory = icon(
+  <>
+    <path d="M13 16H8" />
+    <path d="M14 8H8" />
+    <path d="M16 12H8" />
+    <path d="M4 3a1 1 0 0 1 1-1 1.3 1.3 0 0 1 .7.2l.933.6a1.3 1.3 0 0 0 1.4 0l.934-.6a1.3 1.3 0 0 1 1.4 0l.933.6a1.3 1.3 0 0 0 1.4 0l.933-.6a1.3 1.3 0 0 1 1.4 0l.934.6a1.3 1.3 0 0 0 1.4 0l.933-.6A1.3 1.3 0 0 1 19 2a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1 1.3 1.3 0 0 1-.7-.2l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.934.6a1.3 1.3 0 0 1-1.4 0l-.933-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-1.4 0l-.934-.6a1.3 1.3 0 0 0-1.4 0l-.933.6a1.3 1.3 0 0 1-.7.2 1 1 0 0 1-1-1z" />
+  </>,
 );
-
-export const IconGear = (p: P) => (
-  <svg {...base(p)}>
+export const IconImage = icon(
+  <>
+    <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+    <circle cx="9" cy="9" r="2" />
+    <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+  </>,
+);
+export const IconSettings = icon(
+  <>
+    <path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915" />
     <circle cx="12" cy="12" r="3" />
-    <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55h.01a1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z" />
-  </svg>
+  </>,
 );
-
-export const IconSend = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M7 17 17 7M9 7h8v8" />
-  </svg>
+export const IconSend = icon(
+  <>
+    <path d="M7 7h10v10" />
+    <path d="M7 17 17 7" />
+  </>,
 );
-
-export const IconReceive = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M17 7 7 17M15 17H7V9" />
-  </svg>
+export const IconReceive = icon(
+  <>
+    <path d="M17 7 7 17" />
+    <path d="M17 17H7V7" />
+  </>,
 );
-
-export const IconSwap = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M4 8h13M14 4l4 4-4 4" />
-    <path d="M20 16H7M10 12l-4 4 4 4" />
-  </svg>
+export const IconSwap = icon(
+  <>
+    <path d="m3 16 4 4 4-4" />
+    <path d="M7 20V4" />
+    <path d="m21 8-4-4-4 4" />
+    <path d="M17 4v16" />
+  </>,
 );
-
-export const IconCopy = (p: P) => (
-  <svg {...base(p)}>
-    <rect x="9" y="9" width="11" height="11" rx="2.5" />
-    <path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5" />
-  </svg>
+export const IconCopy = icon(
+  <>
+    <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
+    <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
+  </>,
 );
-
-export const IconCheck = (p: P) => (
-  <svg {...base(p)}>
-    <path d="m4.5 12.5 5 5 10-11" />
-  </svg>
+export const IconCheck = icon(
+  <>
+    <path d="M20 6 9 17l-5-5" />
+  </>,
 );
-
-export const IconChevronR = (p: P) => (
-  <svg {...base(p)}>
-    <path d="m9 5 7 7-7 7" />
-  </svg>
+export const IconChevronR = icon(
+  <>
+    <path d="m9 18 6-6-6-6" />
+  </>,
 );
-
-export const IconChevronD = (p: P) => (
-  <svg {...base(p)}>
-    <path d="m5 9 7 7 7-7" />
-  </svg>
+export const IconChevronD = icon(
+  <>
+    <path d="m6 9 6 6 6-6" />
+  </>,
 );
-
-export const IconBack = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M15 5l-7 7 7 7" />
-  </svg>
+export const IconBack = icon(
+  <>
+    <path d="m12 19-7-7 7-7" />
+    <path d="M19 12H5" />
+  </>,
 );
-
-export const IconClose = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M5 5l14 14M19 5 5 19" />
-  </svg>
+export const IconClose = icon(
+  <>
+    <path d="M18 6 6 18" />
+    <path d="m6 6 12 12" />
+  </>,
 );
-
-export const IconEye = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+export const IconEye = icon(
+  <>
+    <path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" />
     <circle cx="12" cy="12" r="3" />
-  </svg>
+  </>,
+);
+export const IconLock = icon(
+  <>
+    <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+  </>,
+);
+export const IconPlus = icon(
+  <>
+    <path d="M5 12h14" />
+    <path d="M12 5v14" />
+  </>,
+);
+export const IconExternal = icon(
+  <>
+    <path d="M15 3h6v6" />
+    <path d="M10 14 21 3" />
+    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+  </>,
+);
+export const IconKey = icon(
+  <>
+    <path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" />
+    <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" />
+  </>,
+);
+export const IconGlobe = icon(
+  <>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+    <path d="M2 12h20" />
+  </>,
+);
+export const IconTrash = icon(
+  <>
+    <path d="M10 11v6" />
+    <path d="M14 11v6" />
+    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+    <path d="M3 6h18" />
+    <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+  </>,
+);
+export const IconWarning = icon(
+  <>
+    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+    <path d="M12 9v4" />
+    <path d="M12 17h.01" />
+  </>,
+);
+export const IconLink = icon(
+  <>
+    <path d="M9 17H7A5 5 0 0 1 7 7h2" />
+    <path d="M15 7h2a5 5 0 1 1 0 10h-2" />
+    <line x1="8" x2="16" y1="12" y2="12" />
+  </>,
+);
+export const IconMore = icon(
+  <>
+    <circle cx="12" cy="12" r="1" />
+    <circle cx="19" cy="12" r="1" />
+    <circle cx="5" cy="12" r="1" />
+  </>,
+);
+export const IconPencil = icon(
+  <>
+    <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+    <path d="m15 5 4 4" />
+  </>,
+);
+export const IconContacts = icon(
+  <>
+    <path d="M15 13a3 3 0 1 0-6 0" />
+    <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
+    <circle cx="12" cy="8" r="2" />
+  </>,
+);
+export const IconTimer = icon(
+  <>
+    <line x1="10" x2="14" y1="2" y2="2" />
+    <line x1="12" x2="15" y1="14" y2="11" />
+    <circle cx="12" cy="14" r="8" />
+  </>,
+);
+export const IconCoins = icon(
+  <>
+    <path d="M13.744 17.736a6 6 0 1 1-7.48-7.48" />
+    <path d="M15 6h1v4" />
+    <path d="m6.134 14.768.866-.5 2 3.464" />
+    <circle cx="16" cy="8" r="6" />
+  </>,
+);
+export const IconHeart = icon(
+  <>
+    <path d="M11 15h2a2 2 0 1 0 0-4h-3c-.6 0-1.1.2-1.4.6L3 17" />
+    <path d="m7 21 1.6-1.4c.3-.4.8-.6 1.4-.6h4c1.1 0 2.1-.4 2.8-1.2l4.6-4.4a2 2 0 0 0-2.75-2.91l-4.2 3.9" />
+    <path d="m2 16 6 6" />
+    <circle cx="16" cy="9" r="2.9" />
+    <circle cx="6" cy="5" r="3" />
+  </>,
+);
+export const IconInfo = icon(
+  <>
+    <circle cx="12" cy="12" r="10" />
+    <path d="M12 16v-4" />
+    <path d="M12 8h.01" />
+  </>,
+);
+export const IconPhrase = icon(
+  <>
+    <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+    <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
+  </>,
 );
 
-export const IconEyeOff = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M3 3l18 18" />
-    <path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3 3.9M6.6 6.6C3.8 8.5 2 12 2 12s3.5 7 10 7a9.8 9.8 0 0 0 4-.8" />
-    <path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
-  </svg>
-);
-
-export const IconLock = (p: P) => (
-  <svg {...base(p)}>
-    <rect x="4.5" y="10.5" width="15" height="10" rx="2.5" />
-    <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
-  </svg>
-);
-
-export const IconPlus = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M12 5v14M5 12h14" />
-  </svg>
-);
-
-export const IconExternal = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M14 4h6v6M20 4l-9 9" />
-    <path d="M19 13v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h6" />
-  </svg>
-);
-
-export const IconKey = (p: P) => (
-  <svg {...base(p)}>
-    <circle cx="8" cy="15" r="4.5" />
-    <path d="M11.2 11.8 20 3M16 7l3 3M13 10l2 2" />
-  </svg>
-);
-
-export const IconGlobe = (p: P) => (
-  <svg {...base(p)}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M3 12h18M12 3a14.5 14.5 0 0 1 0 18 14.5 14.5 0 0 1 0-18Z" />
-  </svg>
-);
-
-export const IconShield = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8 7.5 9.5 4.3-1.5 7.5-4.9 7.5-9.5V6Z" />
-  </svg>
-);
-
-export const IconSeed = (p: P) => (
-  <svg {...base(p)}>
-    <rect x="3.5" y="5" width="17" height="14" rx="2.5" />
-    <path d="M7.5 9.5h.01M12 9.5h.01M16.5 9.5h.01M7.5 14.5h.01M12 14.5h.01M16.5 14.5h.01" strokeWidth="2.4" />
-  </svg>
-);
-
-export const IconTrash = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M4 7h16M9.5 7V5a1.5 1.5 0 0 1 1.5-1.5h2A1.5 1.5 0 0 1 14.5 5v2M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4l.8-12" />
-  </svg>
-);
-
-export const IconWarning = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M12 3.5 22 20H2Z" />
-    <path d="M12 10v4.5M12 17.2v.01" strokeWidth="2.2" />
-  </svg>
-);
-
-export const IconLink = (p: P) => (
-  <svg {...base(p)}>
-    <path d="M10 14a5 5 0 0 0 7.5.5l2-2a5 5 0 0 0-7-7l-1.2 1.1" />
-    <path d="M14 10a5 5 0 0 0-7.5-.5l-2 2a5 5 0 0 0 7 7l1.2-1.1" />
-  </svg>
-);
-
-/** SOLWALL sun-disc logomark. */
-export const Logo = ({ size = 28 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-label="SOLWALL">
-    <defs>
-      <radialGradient id="sw-sun" cx="42%" cy="36%" r="75%">
-        <stop offset="0%" stopColor="#ffe1a0" />
-        <stop offset="55%" stopColor="#f5b843" />
-        <stop offset="100%" stopColor="#c47b13" />
-      </radialGradient>
-    </defs>
-    <rect x="1" y="1" width="30" height="30" rx="9" fill="#171208" stroke="rgba(245,184,67,.35)" />
-    <circle cx="16" cy="14.5" r="7.5" fill="url(#sw-sun)" />
-    <rect x="6" y="21.5" width="20" height="1.6" rx="0.8" fill="rgba(245,184,67,.55)" />
-    <rect x="9" y="24.8" width="14" height="1.3" rx="0.65" fill="rgba(245,184,67,.28)" />
-  </svg>
-);
+/** Sun above the wall. Flat on purpose: it has to read at 16 px. `bare` is for gold ground. */
+export function Logo({ size = 28, bare }: P & { bare?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox={bare ? "5 8 22 20" : "0 0 32 32"} role="img" aria-label="SOLWALL">
+      {!bare && <rect width="32" height="32" rx="7" fill="#ffb938" />}
+      <path d="M8 16a8 8 0 0 1 16 0Z" fill="#211804" />
+      <path d="M5 18h10v4H5zM17 18h10v4H17zM5 24h6v4H5zM13 24h14v4H13z" fill="#211804" />
+    </svg>
+  );
+}

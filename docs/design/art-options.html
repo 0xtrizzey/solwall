@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>SOLWALL start screen art</title>
+<style>
+body{margin:0;padding:28px;background:#121110;color:#f7f5f1;font:500 16px/1.4 Inter,system-ui,sans-serif}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:28px 20px;max-width:1360px;margin:auto}
+figure{margin:0;background:#161513;border-radius:20px;overflow:hidden}
+canvas{display:block;width:100%;aspect-ratio:440/320}
+figcaption{padding:14px 18px 16px;display:flex;gap:12px;align-items:baseline}
+b{font-size:22px;color:#ffb938;min-width:18px}span{display:block;color:#a5a199;font-weight:400;font-size:14px}
+</style></head><body><main></main>
+<script>
+const W=440,H=320,{hypot,exp,abs,min,max,cos,sin,atan2,PI,floor}=Math;
+const cl=v=>max(0,min(1,v)), fade=(x,y)=>cl(min((W/2-abs(x-W/2))/50,y/45,(H-y)/30));
+const rnd=(a,b)=>{const s=sin(a*127.1+b*311.7)*43758.5453;return s-floor(s)};
+const noise=(x,y)=>{const i=floor(x),j=floor(y),f=x-i,g=y-j,u=f*f*(3-2*f),v=g*g*(3-2*g);return (rnd(i,j)*(1-u)+rnd(i+1,j)*u)*(1-v)+(rnd(i,j+1)*(1-u)+rnd(i+1,j+1)*u)*v};
+
+const sunwall=(x,y)=>{const h=208,dx=abs(x-220);if(y<h){const d=hypot(dx,y-h);return d<=120?1-.55*((y-h+120)/120)**1.8:.42*exp(-(d-120)/44)*fade(x,y)}
+  const e=y-h,c=floor(e/24);return e%24<2||(x+(c%2?12:46))%68<2?0:1.05*exp(-((dx/124)**2))-e/120};
+const peaks=(x,list,seed)=>min(...list.map(([px,py,m])=>py+abs(x-px)*m))+13*(noise(x/17+seed,seed)-.5)+6*(noise(x/6,seed+3)-.5);
+const mountains=(x,y)=>{const d=hypot(x-236,y-112);let v=d<78?1-.35*cl((y-50)/140):.46*exp(-(d-78)/44)*fade(x,y);
+  // Far to near: each range is darker, with sunlight along the ridge that faces the sun.
+  [[[[60,150,.62],[352,134,.7],[430,165,.6]],3,.2],[[[150,186,.62],[290,196,.6]],7,.09],[[[40,232,.45],[222,238,.5],[390,226,.5]],12,0]].forEach(([l,q,haze])=>{
+    const k=y-peaks(x,l,q);if(k>0)v=haze*exp(-k/70)+1.1*exp(-k/3.4)*(.25+.75*exp(-abs(x-236)/110))});
+  return v*cl((H-y)/40)*cl((W/2-abs(x-W/2))/40)};
+const vault=(x,y)=>{const dx=x-220,dy=y-160,d=hypot(dx,dy),t=atan2(dy,dx);
+  if(d>148)return (x>52&&x<80&&(abs(y-108)<20||abs(y-212)<20))?.7:0;
+  if(d>120){const k=((t/PI*5+10.5)%1)-.5;return hypot(k*PI/5*134,d-134)<8?0:.72+.28*cos(t+2.2)}if(d>108)return 0;
+  const sp=((t/(2*PI)*5+5.75)%1)-.5,off=abs(sp)*2*PI/5*d;if(d<9)return .2;if(d<22)return 1;if(d>52&&d<62)return 1;if(d<78&&off<5)return 1;if(hypot(off,d-84)<10)return 1;
+  return d>100?.45:.13};
+const coin=(x,y)=>{const tilt=.86,dx=(x-206)/tilt,dy=y-160,d=hypot(dx,dy),e=hypot((x-234)/tilt,dy);if(d>128){if(e<128&&x>206)return (floor((y+400)/7)%2?.28:.6)*(1-abs(dy)/190);return .22*exp(-(min(d,e)-128)/30)*fade(x,y)}
+  if(d>108&&d<113)return .1;const lit=.62+.32*cos(atan2(dy,dx)+2.3)*(d/128);const u=dx/62*11,v=dy/62*11+2;
+  if((v<=0&&v>-10&&hypot(u,v)<=9)||(v>2&&v<=6.4&&((u>-12&&u<-1)||(u>1&&u<12)))||(v>8.4&&v<=12.8&&((u>-12&&u<-6)||(u>-4&&u<12))))return .04;return lit};
+const lighthouse=(x,y)=>{const lx=128,ly=88,dx=x-lx,dy=y-ly,d=hypot(dx,dy),t=atan2(dy,dx);let v=rnd(floor(x/7),floor(y/11))>.985&&y<190?.5:0;
+  if(dx>0&&t>-.24&&t<.13)v=max(v,1.1*exp(-d/330)*cl(1-abs(t+.055)/.2+.35));if(dx<0&&abs(abs(t)-PI)<.16)v=max(v,.6*exp(-d/70));v=max(v,.85*exp(-d/20));
+  if(y>244){const w=.5+.5*sin(y*.55+sin(x*.045+y*.2)*2.6);v=w*(.3+.9*exp(-abs(x-lx-(y-244)*1.6)/42)+.35*exp(-abs(x-300)/70))*cl((H-y)/40)}
+  const hw=14+(y-104)*.1;if(y>104&&y<250&&abs(dx)<hw)v=floor((y-104)/24)%2?.3:.85+.15*dx/hw;if(y>=98&&y<=104&&abs(dx)<23)v=1;if(y>70&&y<98&&abs(dx)<11)v=1;if(y>58&&y<=70&&abs(dx)<(y-57)*.95)v=.7;
+  if(hypot(dx/78,(y-258)/22)<1&&y<262)v=.2+.3*noise(x/8,y/6)+(dx>0?.15:0);return v*cl((W/2-abs(x-W/2))/26)};
+const eclipse=(x,y)=>{const dx=x-220,dy=y-158,d=hypot(dx,dy),t=atan2(dy,dx);if(d<80)return 0;const s=.62+.38*noise(cos(t)*4+9,sin(t)*4+9)*1.3+.12*sin(t*14);
+  return cl(1.25*exp(-(d-80)/(22+38*s*s))+.6*exp(-hypot(dx-58,dy+58)/16))*cl(fade(x,y)*1.6)};
+const gate=(x,y)=>{const dx=x-220,hw=52,sp=128,base=262;const inn=abs(dx)<hw&&y<base&&(y>sp||hypot(dx,y-sp)<hw);const g=y>=base;
+  if(inn){return hypot(dx,y-190)<34?1:.5+.45*exp(-hypot(dx,y-190)/60)}if(g){const sprd=hw+(y-base)*1.5;return abs(dx)<sprd?.85-(y-base)/85:.12*exp(-(abs(dx)-sprd)/40)}
+  const dist=y>sp?abs(dx)-hw:hypot(dx,y-sp)-hw;if(dist<16){const a=y>sp?floor(y/20)*20-y:0;const an=atan2(y-sp,dx);return (y>sp?(y%20<2):abs(((an/PI*9+18)%1)-.5)>.45)?0:.92}
+  const c=floor(y/20);if(y%20<2||(x+(c%2?0:22))%44<2)return 0;return (.7*exp(-dist/62)+.05)*(.7+.5*rnd(floor((x+(c%2?0:22))/44),c))*cl(fade(x,y)*1.6)};
+const sun=(x,y)=>{const dx=x-220,dy=y-160,r=112,d=hypot(dx,dy);if(d<r){const z=Math.sqrt(1-(d/r)**2),l=cl((-dx*.5-dy*.55)/r+z*.7);return cl(.16+.95*l+.3*(noise(x/13,y/13)-.5)+.2*(noise(x/5,y/5)-.5))}
+  const a=hypot(dx-104,dy+62);return max(.3*exp(-(d-r)/20),abs(a-34)<6?.75*cl(1-(d-r)/60):0)*cl(fade(x,y)*1.5)};
+const keyhole=(x,y)=>{const dx=x-220,dy=y-128,d=hypot(dx,dy),t=atan2(y-150,dx),D=hypot(dx,y-150);if(d<42||(y>128&&y<236&&abs(dx)<16+(y-150)*.24))return 1;
+  const o=d<56||(y>128&&y<250&&abs(dx)<30+(y-150)*.24);if(o)return 0;return cl(.95*exp(-(D-40)/85)*(.35+.65*abs(cos(t*7))**2.2))*cl(fade(x,y)*1.4)};
+
+const B=[0,32,8,40,2,34,10,42,48,16,56,24,50,18,58,26,12,44,4,36,14,46,6,38,60,28,52,20,62,30,54,22,3,35,11,43,1,33,9,41,51,19,59,27,49,17,57,25,15,47,7,39,13,45,5,37,63,31,55,23,61,29,53,21];
+const heat=(y,a=1)=>{const k=cl(y/210-.35);return `rgba(255,${196-66*k|0},${74-34*k|0},${a})`};
+const bayer=c=>(g,f)=>{for(let y=0;y<H/c;y++)for(let x=0;x<W/c;x++)if(f(x*c,y*c)>(B[y%8*8+x%8]+.5)/64){g.fillStyle=heat(y*c);g.fillRect(x*c,y*c,c,c)}};
+const ascii=ramp=>(g,f)=>{g.font='600 7.4px "Cascadia Mono",Consolas,monospace';g.textAlign='center';for(let y=4;y<H;y+=6.6)for(let x=2;x<W;x+=4.5){const v=cl(f(x,y)),c=ramp[min(ramp.length-1,floor(v*ramp.length))];if(c!=' '){g.fillStyle=heat(y,.45+.55*v);g.fillText(c,x,y+2.6)}}};
+const letters=word=>(g,f)=>{g.font='700 9.5px "Cascadia Mono",Consolas,monospace';g.textAlign='center';let r=0;for(let y=5;y<H;y+=9,r+=3)for(let x=3,i=r;x<W;x+=6.4,i++){const v=cl(f(x,y));if(v>.06){g.fillStyle=heat(y,.2+.8*cl(v*1.25));g.fillText(word[i%word.length],x,y+3.5)}}};
+const halftone=(s,a)=>(g,f)=>{for(let i=-90;i<90;i++)for(let j=-90;j<90;j++){const x=220+(i*cos(a)-j*sin(a))*s,y=160+(i*sin(a)+j*cos(a))*s;if(x<-5||x>W+5||y<-5||y>H+5)continue;const v=cl(f(x,y));if(v>.04){g.fillStyle=heat(y);g.beginPath();g.arc(x,y,Math.sqrt(v)*s*.62,0,7);g.fill()}}};
+const lines=s=>(g,f)=>{for(let y=s/2;y<H;y+=s)for(let x=0;x<W;x+=1){const v=cl(f(x,y));if(v>.05){g.fillStyle=heat(y);g.fillRect(x,y-v*s*.44,1.05,max(.5,v*s*.88))}}};
+const squares=s=>(g,f)=>{for(let y=s/2;y<H;y+=s)for(let x=s/2;x<W;x+=s){const v=cl(f(x,y)),k=v*(s-.8);if(k>.7){g.fillStyle=heat(y);g.fillRect(x-k/2,y-k/2,k,k)}}};
+const hatch=s=>(g,f)=>{for(let c=-H;c<W;c+=s)for(let t=0;t<H;t+=1){const x=c+t,y=H-t,v=cl(f(x,y));if(v>.06){g.fillStyle=heat(y);const w=v*s*.62;g.fillRect(x-w/2,y,w,1.1)}}};
+const contour=(g,f)=>{for(let y=2;y<H;y+=6)for(let x=2;x<W;x+=6){const v=cl(f(x,y));if(v<.05)continue;g.strokeStyle=heat(y,.4+.6*v);g.lineWidth=1.3;const r=v*3.1;g.beginPath();g.moveTo(x-r,y);g.lineTo(x+r,y);g.moveTo(x,y-r);g.lineTo(x,y+r);g.stroke()}};
+
+[["Sun over the wall","pixel dots, what the wallet shows now",sunwall,bayer(2)],
+ ["Sun behind mountains","fine pixel dots",mountains,bayer(2)],
+ ["Vault door","ASCII characters",vault,ascii(" .:-=+*#%@")],
+ ["SOLWALL coin","print halftone",coin,halftone(5.4,PI/4)],
+ ["Lighthouse","ASCII characters",lighthouse,ascii(" .·:;+=xX$&")],
+ ["Eclipse","engraved lines",eclipse,lines(5)],
+ ["City gate","growing squares",gate,squares(5)],
+ ["Sun, close up","written with S O L W A L L",sun,letters("SOLWALL")],
+ ["Light through a keyhole","diagonal hatching",keyhole,hatch(5)]].forEach(([n,p,f,draw],i)=>{
+  const e=document.createElement("figure");e.innerHTML=`<canvas width=880 height=640 role=img aria-label="${n}"></canvas><figcaption><b>${i+1}</b><div>${n}<span>${p}</span></div></figcaption>`;
+  document.querySelector("main").append(e);const g=e.firstChild.getContext("2d");g.scale(2,2);draw(g,f)});
+</script></body></html>

@@ -29,7 +29,7 @@ export interface Toast {
 
 interface Store {
   snap: Snapshot | null;
-  refresh: () => Promise<Snapshot | null>;
+  refresh: () => Promise<Snapshot>;
   toasts: Toast[];
   toast: (message: string, kind?: Toast["kind"]) => void;
 }
@@ -42,17 +42,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const toastId = useRef(0);
 
   const refresh = useCallback(async () => {
-    try {
-      const s = await bg<Snapshot>({ type: "getSnapshot" });
-      setSnap(s);
-      return s;
-    } catch {
-      return null;
-    }
+    const s = await bg<Snapshot>({ type: "getSnapshot" });
+    setSnap(s);
+    return s;
   }, []);
 
   useEffect(() => {
-    void refresh();
+    // The service worker may still be waking up; without a retry the popup stays blank.
+    refresh().catch(() => setTimeout(() => void refresh(), 300));
   }, [refresh]);
 
   const toast = useCallback((message: string, kind: Toast["kind"] = "info") => {

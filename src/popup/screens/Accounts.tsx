@@ -1,446 +1,267 @@
 import { useState } from "react";
-import { isValidMnemonic, newMnemonic, type SchemeId } from "../../lib/keyring";
+import { newMnemonic } from "../../lib/keyring";
 import { truncateAddress } from "../../lib/format";
-import type { Snapshot, WalletMeta } from "../../lib/types";
+import type { AccountMeta, Snapshot, WalletMeta } from "../../lib/types";
 import { bg } from "../bg";
-import { Btn, Field, Sheet } from "../components";
-import { IconCheck, IconChevronD, IconCopy, IconEye, IconKey, IconPlus, IconSeed, IconTrash, IconWarning } from "../icons";
-import { useCopy, useStore } from "../store";
-import { SubHeader } from "./Send";
+import { Avatar, Btn, Check, Field, FullAddress, Note, Sheet, SubHeader, useAction } from "../components";
+import { IconCheck, IconCopy, IconKey, IconMore, IconPencil, IconPhrase, IconPlus, IconTrash } from "../icons";
+import { ImportForm, Phrase } from "../secrets";
+import { useCopy } from "../store";
 
-type SheetState =
-  | { id: "none" }
-  | { id: "add" }
-  | { id: "add-new-phrase"; mnemonic: string }
-  | { id: "import-phrase" }
-  | { id: "import-key" }
-  | { id: "rename-account"; walletId: string; pubkey: string; current: string }
-  | { id: "rename-wallet"; walletId: string; current: string }
-  | { id: "reveal-phrase"; walletId: string }
-  | { id: "reveal-key"; walletId: string; pubkey: string }
-  | { id: "remove-wallet"; walletId: string; name: string };
+type Panel =
+  | { id: "add" | "create" | "import" }
+  | { id: "account" | "rename-account" | "key"; wallet: WalletMeta; account: AccountMeta }
+  | { id: "wallet" | "rename-wallet" | "phrase" | "remove"; wallet: WalletMeta };
 
 export function Accounts({ snap, nav }: { snap: Snapshot; nav: (r: string) => void }) {
-  const { refresh, toast } = useStore();
-  const copy = useCopy();
-  const [sheet, setSheet] = useState<SheetState>({ id: "none" });
-  const [busyKey, setBusyKey] = useState<string | null>(null);
-  const active = snap.pub.active;
-
-  const act = async (key: string, fn: () => Promise<unknown>, successMsg?: string) => {
-    setBusyKey(key);
-    try {
-      await fn();
-      await refresh();
-      if (successMsg) toast(successMsg, "success");
-      return true;
-    } catch (e) {
-      toast(e instanceof Error ? e.message : String(e), "error");
-      return false;
-    } finally {
-      setBusyKey(null);
-    }
-  };
+  const { busy, run } = useAction();
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const close = () => setPanel(null);
+  const active = snap.pub.active!.pubkey;
 
   return (
-    <div className="screen subscreen">
-      <SubHeader
-        title="Wallets & accounts"
-        onBack={() => nav("/")}
-        right={
-          <button className="icon-btn" aria-label="Add wallet" onClick={() => setSheet({ id: "add" })}>
-            <IconPlus size={18} />
-          </button>
-        }
-      />
-      <div className="accounts-list">
+    <div className="screen">
+      <SubHeader title="Accounts" onBack={() => nav("/")} />
+      <div className="main">
         {snap.pub.wallets.map((w) => (
-          <WalletGroup
-            key={w.id}
-            wallet={w}
-            activePubkey={active?.pubkey}
-            busyKey={busyKey}
-            onSelect={(pubkey) => void act(`sel-${pubkey}`, () => bg({ type: "setActive", walletId: w.id, pubkey }))}
-            onAddAccount={() => void act(`addacc-${w.id}`, () => bg({ type: "addAccount", walletId: w.id }), "Account added")}
-            onMenu={setSheet}
-            copy={copy}
-          />
-        ))}
-      </div>
-
-      {/* ---- add wallet ---- */}
-      <Sheet open={sheet.id === "add"} onClose={() => setSheet({ id: "none" })} title="Add a wallet">
-        <div className="menu-list">
-          <button className="menu-row" onClick={() => setSheet({ id: "add-new-phrase", mnemonic: newMnemonic(12) })}>
-            <IconPlus size={18} />
-            <div>
-              <div className="row-title">Create new wallet</div>
-              <div className="row-sub">Fresh recovery phrase</div>
-            </div>
-          </button>
-          <button className="menu-row" onClick={() => setSheet({ id: "import-phrase" })}>
-            <IconSeed size={18} />
-            <div>
-              <div className="row-title">Import recovery phrase</div>
-              <div className="row-sub">12 or 24 words</div>
-            </div>
-          </button>
-          <button className="menu-row" onClick={() => setSheet({ id: "import-key" })}>
-            <IconKey size={18} />
-            <div>
-              <div className="row-title">Import private key</div>
-              <div className="row-sub">Single account</div>
-            </div>
-          </button>
-        </div>
-      </Sheet>
-
-      {sheet.id === "add-new-phrase" && (
-        <NewPhraseSheet
-          mnemonic={sheet.mnemonic}
-          onClose={() => setSheet({ id: "none" })}
-          onConfirm={async () => {
-            const okDone = await act(
-              "add-new",
-              () => bg({ type: "addMnemonicWallet", mnemonic: sheet.mnemonic, name: `Wallet ${snap.pub.wallets.length + 1}` }),
-              "Wallet created",
-            );
-            if (okDone) setSheet({ id: "none" });
-          }}
-          busy={busyKey === "add-new"}
-        />
-      )}
-
-      {sheet.id === "import-phrase" && (
-        <ImportPhraseSheet
-          onClose={() => setSheet({ id: "none" })}
-          busy={busyKey === "import-phrase"}
-          onImport={async (mnemonic, scheme) => {
-            const okDone = await act(
-              "import-phrase",
-              () => bg({ type: "addMnemonicWallet", mnemonic, name: `Wallet ${snap.pub.wallets.length + 1}`, scheme }),
-              "Wallet imported",
-            );
-            if (okDone) setSheet({ id: "none" });
-          }}
-        />
-      )}
-
-      {sheet.id === "import-key" && (
-        <ImportKeySheet
-          onClose={() => setSheet({ id: "none" })}
-          busy={busyKey === "import-key"}
-          onImport={async (secretKey) => {
-            const okDone = await act(
-              "import-key",
-              () => bg({ type: "importPrivateKey", secretKey, name: `Imported ${snap.pub.wallets.filter((w) => w.type === "privateKey").length + 1}` }),
-              "Account imported",
-            );
-            if (okDone) setSheet({ id: "none" });
-          }}
-        />
-      )}
-
-      {/* ---- rename ---- */}
-      {(sheet.id === "rename-account" || sheet.id === "rename-wallet") && (
-        <RenameSheet
-          current={sheet.current}
-          label={sheet.id === "rename-account" ? "Account name" : "Wallet name"}
-          onClose={() => setSheet({ id: "none" })}
-          onSave={async (name) => {
-            const okDone = await act(
-              "rename",
-              () =>
-                sheet.id === "rename-account"
-                  ? bg({ type: "renameAccount", walletId: sheet.walletId, pubkey: sheet.pubkey, name })
-                  : bg({ type: "renameWallet", walletId: sheet.walletId, name }),
-              "Renamed",
-            );
-            if (okDone) setSheet({ id: "none" });
-          }}
-          busy={busyKey === "rename"}
-        />
-      )}
-
-      {/* ---- reveal secrets (password gated) ---- */}
-      {(sheet.id === "reveal-phrase" || sheet.id === "reveal-key") && (
-        <RevealSheet
-          kind={sheet.id === "reveal-phrase" ? "phrase" : "key"}
-          fetchSecret={async (password) => {
-            if (sheet.id === "reveal-phrase") {
-              const r = await bg<{ mnemonic: string }>({ type: "revealMnemonic", walletId: sheet.walletId, password });
-              return r.mnemonic;
-            }
-            const r = await bg<{ secretKey: string }>({ type: "revealPrivateKey", walletId: sheet.walletId, pubkey: sheet.pubkey, password });
-            return r.secretKey;
-          }}
-          onClose={() => setSheet({ id: "none" })}
-        />
-      )}
-
-      {/* ---- remove wallet ---- */}
-      {sheet.id === "remove-wallet" && (
-        <RemoveWalletSheet
-          name={sheet.name}
-          busy={busyKey === "remove"}
-          onClose={() => setSheet({ id: "none" })}
-          onRemove={async (password) => {
-            const okDone = await act("remove", () => bg({ type: "removeWallet", walletId: sheet.walletId, password }), "Wallet removed");
-            if (okDone) setSheet({ id: "none" });
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-function WalletGroup({
-  wallet,
-  activePubkey,
-  busyKey,
-  onSelect,
-  onAddAccount,
-  onMenu,
-  copy,
-}: {
-  wallet: WalletMeta;
-  activePubkey?: string;
-  busyKey: string | null;
-  onSelect: (pubkey: string) => void;
-  onAddAccount: () => void;
-  onMenu: (s: SheetState) => void;
-  copy: (text: string, label?: string) => Promise<void>;
-}) {
-  const [open, setOpen] = useState(true);
-
-  return (
-    <div className="wallet-group">
-      <div className="wallet-head">
-        <button className="wallet-head-main" onClick={() => setOpen(!open)}>
-          <IconChevronD size={14} className={`disclosure ${open ? "open" : ""}`} />
-          <span className="wallet-name">{wallet.name}</span>
-          <span className="wallet-kind">{wallet.type === "mnemonic" ? "Seed phrase" : "Private key"}</span>
-        </button>
-        <div className="wallet-head-actions">
-          {wallet.type === "mnemonic" && (
-            <button className="mini-btn" onClick={() => onMenu({ id: "reveal-phrase", walletId: wallet.id })} title="Show recovery phrase">
-              <IconSeed size={14} />
-            </button>
-          )}
-          <button className="mini-btn" onClick={() => onMenu({ id: "rename-wallet", walletId: wallet.id, current: wallet.name })} title="Rename wallet">
-            ✎
-          </button>
-          <button className="mini-btn danger" onClick={() => onMenu({ id: "remove-wallet", walletId: wallet.id, name: wallet.name })} title="Remove wallet">
-            <IconTrash size={14} />
-          </button>
-        </div>
-      </div>
-      {open && (
-        <div className="account-rows">
-          {wallet.accounts.map((a) => {
-            const isActive = a.pubkey === activePubkey;
-            return (
-              <div key={a.pubkey} className={`account-row ${isActive ? "active" : ""}`}>
-                <button className="account-main" onClick={() => onSelect(a.pubkey)}>
-                  <div className={`account-dot ${isActive ? "on" : ""}`}>{isActive && <IconCheck size={12} />}</div>
-                  <div>
-                    <div className="row-title">{a.name}</div>
-                    <div className="row-sub mono">{truncateAddress(a.pubkey, 6)}</div>
-                  </div>
+          <section key={w.id} className="group">
+            <header>
+              <h2>{w.name}</h2>
+              <button type="button" className="icon-btn" aria-label={`Options for ${w.name}`} onClick={() => setPanel({ id: "wallet", wallet: w })}>
+                <IconMore />
+              </button>
+            </header>
+            <div className="card">
+            {w.accounts.map((a) => (
+              <div key={a.pubkey} className={`row split ${a.pubkey === active ? "current" : ""}`}>
+                <button
+                  type="button"
+                  className="row-main"
+                  aria-current={a.pubkey === active || undefined}
+                  disabled={busy}
+                  onClick={async () => {
+                    if (a.pubkey === active || (await run(() => bg({ type: "setActive", walletId: w.id, pubkey: a.pubkey })))) nav("/");
+                  }}
+                >
+                  <Avatar pubkey={a.pubkey} />
+                  <span className="row-mid">
+                    <span className="row-title">{a.name}</span>
+                    <span className="row-sub">{truncateAddress(a.pubkey, 6)}</span>
+                  </span>
+                  {a.pubkey === active && <IconCheck />}
                 </button>
-                <div className="account-actions">
-                  <button className="mini-btn" onClick={() => void copy(a.pubkey, "Address copied")} title="Copy address">
-                    <IconCopy size={13} />
-                  </button>
-                  <button
-                    className="mini-btn"
-                    onClick={() => onMenu({ id: "reveal-key", walletId: wallet.id, pubkey: a.pubkey })}
-                    title="Show private key"
-                  >
-                    <IconKey size={13} />
-                  </button>
-                  <button
-                    className="mini-btn"
-                    onClick={() => onMenu({ id: "rename-account", walletId: wallet.id, pubkey: a.pubkey, current: a.name })}
-                    title="Rename account"
-                  >
-                    ✎
-                  </button>
-                </div>
+                <button type="button" className="icon-btn" aria-label={`Options for ${a.name}`} onClick={() => setPanel({ id: "account", wallet: w, account: a })}>
+                  <IconMore />
+                </button>
               </div>
-            );
-          })}
-          {wallet.type === "mnemonic" && (
-            <button className="add-account" onClick={onAddAccount} disabled={busyKey === `addacc-${wallet.id}`}>
-              <IconPlus size={14} /> Add account
-            </button>
-          )}
-        </div>
+            ))}
+            </div>
+          </section>
+        ))}
+      </div>
+      <footer className="bar">
+        <Btn variant="plain" onClick={() => setPanel({ id: "add" })}>
+          <IconPlus /> Add account or wallet
+        </Btn>
+      </footer>
+
+      {panel?.id === "add" && (
+        <Sheet title="Add" onClose={close}>
+          {snap.pub.wallets
+            .filter((w) => w.type === "mnemonic")
+            .map((w) => (
+              <MenuItem
+                key={w.id}
+                icon={<IconPlus />}
+                title={`New account in ${w.name}`}
+                sub="Covered by the backup you already have"
+                onClick={async () => {
+                  if (await run(() => bg({ type: "addAccount", walletId: w.id }), "Account added")) close();
+                }}
+              />
+            ))}
+          <MenuItem icon={<IconPhrase />} title="New wallet" sub="With its own recovery phrase" onClick={() => setPanel({ id: "create" })} />
+          <MenuItem icon={<IconKey />} title="Import a wallet" sub="Recovery phrase or private key" onClick={() => setPanel({ id: "import" })} />
+        </Sheet>
       )}
+      {panel?.id === "create" && <CreateSheet name={`Wallet ${snap.pub.wallets.length + 1}`} onClose={close} />}
+      {panel?.id === "import" && (
+        <Sheet title="Import a wallet" onClose={close}>
+          <ImportForm
+            action="Import wallet"
+            busy={busy}
+            onSubmit={async (s) => {
+              const name = s.secretKey ? "Imported key" : `Wallet ${snap.pub.wallets.length + 1}`;
+              const ok = await run(
+                () => bg(s.secretKey ? { type: "importPrivateKey", secretKey: s.secretKey, name } : { type: "addMnemonicWallet", mnemonic: s.mnemonic!, name, scheme: s.scheme }),
+                "Wallet imported",
+              );
+              if (ok) close();
+            }}
+          />
+        </Sheet>
+      )}
+
+      {panel?.id === "account" && <AccountMenu {...panel} setPanel={setPanel} onClose={close} />}
+      {panel?.id === "wallet" && (
+        <Sheet title={panel.wallet.name} onClose={close}>
+          {panel.wallet.type === "mnemonic" && (
+            <MenuItem icon={<IconPhrase />} title="Show recovery phrase" sub="To write down a backup" onClick={() => setPanel({ ...panel, id: "phrase" })} />
+          )}
+          <MenuItem icon={<IconPencil />} title="Rename" onClick={() => setPanel({ ...panel, id: "rename-wallet" })} />
+          {snap.pub.wallets.length > 1 && <MenuItem icon={<IconTrash />} title="Remove from this browser" danger onClick={() => setPanel({ ...panel, id: "remove" })} />}
+        </Sheet>
+      )}
+      {(panel?.id === "rename-account" || panel?.id === "rename-wallet") && <RenameSheet panel={panel} onClose={close} />}
+      {(panel?.id === "key" || panel?.id === "phrase") && <RevealSheet panel={panel} onClose={close} />}
+      {panel?.id === "remove" && <RemoveSheet wallet={panel.wallet} onClose={close} />}
     </div>
   );
 }
 
-function NewPhraseSheet({ mnemonic, onClose, onConfirm, busy }: { mnemonic: string; onClose: () => void; onConfirm: () => void; busy: boolean }) {
-  const [saved, setSaved] = useState(false);
-  const copy = useCopy();
+export function MenuItem({ icon, title, sub, danger, onClick }: { icon: React.ReactNode; title: string; sub?: string; danger?: boolean; onClick: () => void }) {
   return (
-    <Sheet open onClose={onClose} title="New recovery phrase">
-      <div className="phrase-grid small">
-        {mnemonic.split(" ").map((w, i) => (
-          <div key={i} className="phrase-word">
-            <span className="phrase-idx">{i + 1}</span>
-            <span className="mono">{w}</span>
-          </div>
-        ))}
-      </div>
-      <button className="link-btn" onClick={() => void copy(mnemonic, "Phrase copied — clear your clipboard after", true)}>
-        <IconCopy size={14} /> Copy
-      </button>
-      <label className="checkline">
-        <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
-        I saved this phrase somewhere safe
-      </label>
-      <Btn size="lg" disabled={!saved} loading={busy} onClick={onConfirm}>
+    <button type="button" className={`row menu ${danger ? "error" : ""}`} onClick={onClick}>
+      {icon}
+      <span className="row-mid">
+        <span className="row-title">{title}</span>
+        {sub && <span className="row-sub">{sub}</span>}
+      </span>
+    </button>
+  );
+}
+
+function AccountMenu({ wallet, account, setPanel, onClose }: { wallet: WalletMeta; account: AccountMeta; setPanel: (p: Panel) => void; onClose: () => void }) {
+  return (
+    <Sheet title={account.name} onClose={onClose}>
+      <FullAddress address={account.pubkey} />
+      <MenuItem icon={<IconPencil />} title="Rename" onClick={() => setPanel({ id: "rename-account", wallet, account })} />
+      <MenuItem icon={<IconKey />} title="Show private key" sub="Gives full control over this account" onClick={() => setPanel({ id: "key", wallet, account })} />
+    </Sheet>
+  );
+}
+
+function CreateSheet({ name, onClose }: { name: string; onClose: () => void }) {
+  const [mnemonic] = useState(() => newMnemonic(12));
+  const [seen, setSeen] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const { busy, run } = useAction();
+  return (
+    <Sheet title="New recovery phrase" onClose={onClose}>
+      <p className="muted">Have paper ready. If this window closes before you finish, start again with a new phrase.</p>
+      <Phrase mnemonic={mnemonic} onReveal={() => setSeen(true)} />
+      <Check checked={saved} onChange={setSaved}>
+        I wrote down all 12 words in order
+      </Check>
+      <Btn
+        disabled={!seen || !saved}
+        loading={busy}
+        onClick={async () => {
+          if (await run(() => bg({ type: "addMnemonicWallet", mnemonic, name, scheme: "bip44-change" }), "Wallet created")) onClose();
+        }}
+      >
         Create wallet
       </Btn>
     </Sheet>
   );
 }
 
-function ImportPhraseSheet({ onClose, onImport, busy }: { onClose: () => void; onImport: (m: string, scheme?: SchemeId) => void; busy: boolean }) {
-  const [phrase, setPhrase] = useState("");
-  const [scheme, setScheme] = useState<string>("");
-  const valid = isValidMnemonic(phrase);
+function RenameSheet({ panel, onClose }: { panel: Extract<Panel, { id: "rename-account" | "rename-wallet" | "account" | "wallet" | "key" | "phrase" | "remove" }>; onClose: () => void }) {
+  const account = "account" in panel ? panel.account : null;
+  const [name, setName] = useState(account?.name ?? panel.wallet.name);
+  const { busy, run } = useAction();
   return (
-    <Sheet open onClose={onClose} title="Import recovery phrase">
-      <div className="field">
-        <label htmlFor="acc-imp-phrase">Recovery phrase</label>
-        <textarea
-          id="acc-imp-phrase"
-          className="phrase-input mono"
-          rows={3}
-          placeholder="12 or 24 words separated by spaces"
-          value={phrase}
-          onChange={(e) => setPhrase(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-        />
-        {phrase.trim() !== "" && !valid && <div className="field-msg error">Not a valid phrase yet.</div>}
-      </div>
-      <div className="field">
-        <label htmlFor="acc-imp-scheme">Wallet type</label>
-        <select id="acc-imp-scheme" className="select" value={scheme} onChange={(e) => setScheme(e.target.value)}>
-          <option value="">Auto-detect (recommended)</option>
-          <option value="bip44-change">Phantom · Solflare · Backpack</option>
-          <option value="bip44">Ledger</option>
-          <option value="bip44-root">Legacy / raw seed</option>
-        </select>
-      </div>
-      <Btn size="lg" disabled={!valid} loading={busy} onClick={() => onImport(phrase, (scheme || undefined) as SchemeId | undefined)}>
-        Import
-      </Btn>
+    <Sheet title={account ? "Rename account" : "Rename wallet"} onClose={onClose}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const walletId = panel.wallet.id;
+          const ok = await run(() => bg(account ? { type: "renameAccount", walletId, pubkey: account.pubkey, name } : { type: "renameWallet", walletId, name }), "Name saved");
+          if (ok) onClose();
+        }}
+      >
+        <Field label="Name" value={name} onChange={(e) => setName(e.target.value)} maxLength={32} autoFocus />
+        <Btn type="submit" disabled={!name.trim()} loading={busy}>
+          Save name
+        </Btn>
+      </form>
     </Sheet>
   );
 }
 
-function ImportKeySheet({ onClose, onImport, busy }: { onClose: () => void; onImport: (k: string) => void; busy: boolean }) {
-  const [key, setKey] = useState("");
-  return (
-    <Sheet open onClose={onClose} title="Import private key">
-      <Field
-        label="Private key"
-        className="mono-input"
-        placeholder="base58 key or JSON byte array"
-        value={key}
-        onChange={(e) => setKey(e.target.value)}
-        autoComplete="off"
-        spellCheck={false}
-      />
-      <Btn size="lg" disabled={key.trim().length < 32} loading={busy} onClick={() => onImport(key.trim())}>
-        Import
-      </Btn>
-    </Sheet>
-  );
-}
-
-function RenameSheet({ current, label, onClose, onSave, busy }: { current: string; label: string; onClose: () => void; onSave: (name: string) => void; busy: boolean }) {
-  const [name, setName] = useState(current);
-  return (
-    <Sheet open onClose={onClose} title="Rename">
-      <Field label={label} value={name} onChange={(e) => setName(e.target.value)} autoFocus maxLength={32} />
-      <Btn size="lg" disabled={!name.trim()} loading={busy} onClick={() => onSave(name)}>
-        Save
-      </Btn>
-    </Sheet>
-  );
-}
-
-function RevealSheet({ kind, fetchSecret, onClose }: { kind: "phrase" | "key"; fetchSecret: (password: string) => Promise<string>; onClose: () => void }) {
+function RevealSheet({ panel, onClose }: { panel: Extract<Panel, { wallet: WalletMeta }>; onClose: () => void }) {
+  const account = "account" in panel ? panel.account : null;
+  const what = account ? "private key" : "recovery phrase";
   const [pw, setPw] = useState("");
   const [secret, setSecret] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const copy = useCopy();
 
-  return (
-    <Sheet open onClose={onClose} title={kind === "phrase" ? "Recovery phrase" : "Private key"}>
-      {secret == null ? (
-        <>
-          <div className="callout warn">
-            <IconWarning size={16} />
-            Never share this with anyone. Anyone who has it controls the funds.
-          </div>
-          <Field
-            label="Wallet password"
-            type="password"
-            value={pw}
-            onChange={(e) => setPw(e.target.value)}
-            error={error}
-            autoFocus
-            onKeyDown={(e) => e.key === "Enter" && pw && void reveal()}
-          />
-          <Btn size="lg" loading={busy} disabled={!pw} onClick={() => void reveal()}>
-            <IconEye size={16} /> Reveal
-          </Btn>
-        </>
-      ) : (
-        <>
-          <div className={`secret-box mono ${kind === "key" ? "wrap-any" : ""}`}>{secret}</div>
-          <Btn size="lg" variant="outline" onClick={() => void copy(secret, "Copied — clear your clipboard after", true)}>
-            <IconCopy size={16} /> Copy
-          </Btn>
-        </>
-      )}
-    </Sheet>
-  );
-
-  async function reveal() {
+  const reveal = async (e: React.FormEvent) => {
+    e.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      setSecret(await fetchSecret(pw));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      const walletId = panel.wallet.id;
+      setSecret(
+        account
+          ? (await bg<{ secretKey: string }>({ type: "revealPrivateKey", walletId, pubkey: account.pubkey, password: pw })).secretKey
+          : (await bg<{ mnemonic: string }>({ type: "revealMnemonic", walletId, password: pw })).mnemonic,
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
+      setPw("");
     }
-  }
+  };
+
+  return (
+    <Sheet title={account ? `Private key of ${account.name}` : `Recovery phrase of ${panel.wallet.name}`} onClose={onClose}>
+      {secret == null ? (
+        <form onSubmit={reveal}>
+          <Note tone="danger">
+            Whoever sees the {what} can take everything. If someone asked you to open this page, they are trying to rob you.
+          </Note>
+          <Field label="Password" type="password" value={pw} onChange={(e) => setPw(e.target.value)} error={error} autoFocus autoComplete="current-password" />
+          <Btn type="submit" loading={busy} disabled={!pw}>
+            Show {what}
+          </Btn>
+        </form>
+      ) : account ? (
+        <>
+          <pre className="message">{secret}</pre>
+          <Btn variant="plain" onClick={() => void copy(secret, "Copied. Clear the clipboard after pasting.", true)}>
+            <IconCopy /> Copy private key
+          </Btn>
+        </>
+      ) : (
+        <Phrase mnemonic={secret} />
+      )}
+    </Sheet>
+  );
 }
 
-function RemoveWalletSheet({ name, busy, onClose, onRemove }: { name: string; busy: boolean; onClose: () => void; onRemove: (password: string) => void }) {
+function RemoveSheet({ wallet, onClose }: { wallet: WalletMeta; onClose: () => void }) {
   const [pw, setPw] = useState("");
+  const { busy, run } = useAction();
   return (
-    <Sheet open onClose={onClose} title={`Remove "${name}"`}>
-      <div className="callout warn">
-        <IconWarning size={16} />
-        This removes the wallet from this device only. Without its recovery phrase or private key you will lose access to its
-        funds permanently.
-      </div>
-      <Field label="Wallet password" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus />
-      <Btn size="lg" variant="danger" disabled={!pw} loading={busy} onClick={() => onRemove(pw)}>
-        Remove wallet
-      </Btn>
+    <Sheet title={`Remove ${wallet.name}`} onClose={onClose}>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (await run(() => bg({ type: "removeWallet", walletId: wallet.id, password: pw }), "Wallet removed")) onClose();
+        }}
+      >
+        <Note tone="danger">
+          You can only get {wallet.name} back with its {wallet.type === "mnemonic" ? "recovery phrase" : "private key"}. Make sure you have it before you go on.
+        </Note>
+        <Field label="Password" type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoFocus autoComplete="current-password" />
+        <Btn type="submit" variant="danger" disabled={!pw} loading={busy}>
+          Remove wallet
+        </Btn>
+      </form>
     </Sheet>
   );
 }
