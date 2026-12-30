@@ -1,93 +1,52 @@
-# SOLWALL Security Architecture & Audit Memory
+# Security
 
-This document serves as a persistent memory bank of all expert-level security hardening measures implemented in SOLWALL, including our rationale, architectural choices, and the threats we mitigated.
+SOLWALL has not been audited by an outside firm. This page says what the wallet protects, against whom, and what it cannot protect. Every claim names the code or test behind it.
 
-## 1. Advanced Threat Protections
+## Report a vulnerability
 
-### 1.1 Anti-Simulation Evasion (Chameleon Contracts)
-*   **The Threat:** Sophisticated smart contracts can detect when they are running inside a Solana RPC simulation (e.g., checking sysvar:clock). They act benign during simulation to trick the user into signing, then alter their behavior on-chain to drain funds.
-*   **The Defense (heuristic, not a guarantee):** In src/popup/screens/Approval.tsx, when a transaction **simulates successfully with ~zero SOL change** yet interacts with an **unverified program** and decodes to nothing recognisable, we show a measured caution. Crucially we distinguish this from the far more common case where the simulation simply **could not compute** the balance change (RPC returned no account data, non-mainnet) — that is *no signal*, so it is labelled "couldn't verify," never a drain alert. Over-warning is itself a risk: false alarms train users to ignore the real ones. Genuinely dangerous instructions (token approvals, authority changes) are surfaced explicitly regardless.
+Use [private vulnerability reporting](https://github.com/0xtrizzey/solwall/security/advisories/new) on GitHub. Please don't open a public issue. Never send a recovery phrase or private key, not even for a test wallet that holds funds.
 
-### 1.2 Zero-Trust API Architecture (Jupiter Swap)
-*   **The Threat:** Supply-chain API attacks. If the Jupiter Swap API was compromised, it could return a malicious transaction payload that sends funds directly to an attacker instead of swapping.
-*   **The Defense:** Swap.tsx locally **simulates** the transaction returned by Jupiter *before* signing, and aborts if it will fail. It then verifies the *input* outflow against the quote: for **SOL-spend swaps** it blocks when the simulated SOL outflow exceeds the quoted input by more than a small fee buffer; for **SPL-token swaps** it reads the input token account under simulation and blocks when it is debited more than ~1% over the quoted amount (see `simulateTokenSpend` in src/lib/txanalyze.ts). Both are defence-in-depth heuristics, not guarantees — they cover the *input* asset being swapped (not arbitrary unrelated balances) and resolve the mint's real token program (classic or Token-2022) before deriving the ATA; if the balance can't be read the swap is not blocked.
+## What is protected
 
-### 1.3 Price Feed Sanity Bounds
-*   **The Threat:** Compromised fiat (CoinGecko) APIs could return mathematically impossible values (e.g., SOL = $1,000,000 or NaN) to cause UI spoofing or crashes.
-*   **The Defense:** Implemented strict numerical boundaries (0 < price < 1,000,000; 0 < fx rate < 100,000) and runtime type checks in src/lib/prices.ts. The wallet ignores non-finite, zero, negative, or absurd values and falls back gracefully if upstream APIs return malformed data.
+| Attacker | Protection | Where |
+|---|---|---|
+| Has a copy of your disk or browser profile | Keys, account names, addresses, contacts and connected sites are encrypted with AES-256-GCM. The key comes from your password through Argon2id (t=3, 64 MiB). | `src/lib/crypto.ts`, `tests/background.test.ts` |
+| Website | Can reach one message type only. Its address is taken from the browser, never from the message. Embedded frames, other extensions and unencrypted sites are refused. | `src/background/router.ts` |
+| Website that floods you with requests | One open request per site, five in total. After three refusals a site has to wait. | `src/background/handlers.ts` |
+| Website that hides a transaction in a "message" | Anything that parses as a transaction or a bare transaction message is refused, in every version. | `src/lib/txbytes.ts`, `tests/signmessage.test.ts` |
+| Website that imitates another one at sign-in | The sign-in domain must be the domain you are on. Line breaks and hidden characters are refused. | `src/lib/siws.ts`, `tests/siws.test.ts` |
+| Drainer transaction | Simulated before you sign. The window shows what leaves and arrives, and warns about approvals, ownership changes, durable nonces and payments that empty the account. | `src/lib/txanalyze.ts`, `tests/preview.test.ts` |
+| Compromised swap service | A swap is signed only if the simulation proves it takes no more than you entered and pays at least the minimum shown. If that can't be proven, it stops. | `assertSwapMatches` in `src/lib/txanalyze.ts` |
+| Address poisoning | An address that resembles a contact at both ends, or differs only in upper and lower case, is flagged. The review screen shows the whole address. | `src/lib/recipient.ts`, `tests/input.test.ts` |
+| Fake tokens | Tokens that call themselves USDC, SOL and so on without being the real one are labelled. | `src/lib/tokens.ts` |
 
-## 2. UI & User Psychology Defenses
+## What is not protected
 
-### 2.1 Visual Hash Identicons
-*   **The Threat:** Vanity Address Poisoning. Attackers generate addresses matching the first 4 and last 4 characters of a known contact and send dust transactions to trick users into copy-pasting the spoofed address.
-*   **The Defense:** Implemented a deterministic 9-color geometric Identicon. While attackers can easily brute-force characters, they cannot mathematically brute-force the visual color matrix, instantly exposing spoofed addresses to the human eye.
+- **Malware on your computer.** It can read the unlocked wallet, record your password or change the extension's files.
+- **A simulation is not a promise.** A program can behave differently when the transaction really runs. The preview lowers the risk and does not remove it.
+- **A dishonest server.** The network server you choose supplies balances and simulation results, and could lie about both.
+- **An unlocked wallet.** While it is unlocked, keys are in `chrome.storage.session`: memory only, out of reach of websites, cleared by locking and by closing the browser.
+- **A weak password.** Common and very short passwords are refused, but a guessable one stays guessable.
+- **The clipboard.** Other programs can read a phrase you copy. SOLWALL tries to clear it, and Chrome may close the popup before that happens.
 
-### 2.2 Massive Array DoS Mitigation
-*   **The Threat:** Malicious dApps sending signAllTransactions arrays with 5,000+ items to freeze the browser's UI thread or crash the extension via memory exhaustion.
-*   **The Defense:** Enforced a hard cap of 50 transactions per batch request.
+## Privacy
 
-### 2.3 Popup Spam Prevention
-*   **The Threat:** DApps infinitely spamming connect() or signTransaction() requests to DoS the user.
-*   **The Defense:** Background service worker enforces a limit of exactly 1 pending approval window per origin.
+There is no account, no analytics and no SOLWALL server. These services see your IP address when they are used:
 
-## 3. Core Cryptography & Architecture Thoughts
+| Service | When | What it learns |
+|---|---|---|
+| Network server (PublicNode, or your own) | wallet open | your addresses and transactions |
+| Jupiter prices, CoinGecko as a fallback | wallet open | nothing about your holdings: the request always asks for the same full list |
+| Exchange rates (open.er-api.com) | another currency than USD | nothing else |
+| Jupiter swap | you type a swap amount | the pair and amount; your address once you confirm |
+| The host of an NFT picture | you press "Load picture" | that somebody opened this picture |
 
-### 3.1 BigInt Precision Fix
-*   **The Fix:** Migrated all internal math to native BigInt.
-*   **The Rationale:** JavaScript's Number.MAX_SAFE_INTEGER causes silent precision loss for amounts over ~9 million. This is a severe bug in Solana where meme coins frequently have supplies in the trillions.
+Token logos and fonts are part of the extension. A connected site sees only the account you picked and is not told when you switch to another.
 
-### 3.2 Reproducible Builds & "Tails-Style" Verification
-*   **The Setup:** A GitHub Actions pipeline (.github/workflows/release.yml) standardizes timestamps and file ordering to aim for a byte-for-byte reproducible solwall.zip.
-*   **The Rationale:** Reduces the need to blindly trust the Chrome Web Store: users can rebuild the ZIP locally and compare its hash, or verify a detached PGP signature. This only provides real assurance if (a) the build is confirmed reproducible on independent machines and (b) a genuine, published developer PGP key signs releases — both must be maintained for the assurance to hold.
+## Design decisions
 
-### 3.3 Rejected Idea: JS Closure RAM Isolation
-*   **The Idea:** Moving the decrypted private key out of chrome.storage.session into a pure, invisible JavaScript memory closure to protect against extension-level memory extraction (XSS).
-*   **Why We Rejected It:** Manifest V3 background service workers forcibly sleep after 30 seconds of inactivity. If the key is only in RAM, the closure is destroyed. This would mean the wallet automatically locks and requires a password every 30 seconds. We concluded this UX trade-off was catastrophic and unacceptable. chrome.storage.session remains the most robust balance of security and usability for MV3.
-
-## 4. Recalibrations & Fixes (2026-07-13) — and why
-
-### 4.1 The chameleon warning was inverted → recalibrated
-*   **What was wrong:** The original heuristic fired the red "HIGH RISK chameleon drain" alert when `solDelta == null` — i.e. exactly when the simulation *could not compute* the balance change. That is no evidence at all, and it happens routinely on RPCs that don't return simulation account data or on non-mainnet. The real chameleon signature is the *opposite*: a **successful** simulation that shows zero change.
-*   **The fix:** Split into two honest states in Approval.tsx — "couldn't verify" (neutral caution) vs. "simulated clean but touches unverified code" (measured caution). Removed the "drain detected" language for the no-signal case.
-*   **Why:** A wallet that cries wolf is *less* safe than one that doesn't — users learn to click through warnings. Calibrated, honest warnings preserve their signal value.
-
-### 4.2 Auto-lock made purely activity-driven
-*   **What was wrong:** Auto-lock reset on *every* first-party message, so snapshot polls, an idle-but-open approval window, and other internal traffic could keep the vault unlocked while the user was not actually present.
-*   **The fix (src/background/handlers.ts):** The timer is armed on unlock/create and re-armed **only** by the heartbeat message, which the UI sends solely on real mousemove/keydown activity. Internal/programmatic messages no longer extend the unlock window.
-*   **Why:** Auto-lock should measure *user presence*, not extension chatter. An idle session now actually locks.
-
-### 4.4 Swap drain-check extended to SPL tokens (2026-07-13)
-*   **What was missing:** the Jupiter drain check only guarded SOL outflow, so a compromised API returning a tx that drains the *input token* (token→token / token→SOL swaps) beyond the quote wasn't caught.
-*   **The fix:** `simulateTokenSpend` reads the owner's input-token account under simulation (u64 amount at offset 64), compares the debit to `quote.inAmount`, and blocks a swap that spends >1% over quote. Fail-open if the account can't be read (never blocks a legitimate swap). Verified: parsing correct, legit spend passes, 2× drain blocked.
-*   **Why:** the input asset is the one at risk of being over-spent; guarding only SOL left every token swap unprotected.
-
-### 4.3 Honesty pass on this document + LICENSE
-*   Softened claims that stated heuristics or aspirations as guarantees ("API compromise detected", "100% deterministic", "Tails-OS level verification"). Fixed a malformed bound in §1.3.
-*   **Why:** For a wallet, overstating security manufactures false confidence, which is itself a risk. Added an MIT `LICENSE` (previously missing — nobody could legally reuse the code) with an explicit "not audited, no warranty" security notice, and removed a stray `test-tx.ts` scratch file whose own tx-detection used the flawed approach already fixed in the real code.
-
-## 5. Hardening pass (2026-09-20)
-
-### 5.1 Argon2id replaces PBKDF2 for the vault
-*   **The Threat:** the realistic attack is not breaking AES — it is someone obtaining the encrypted vault (malware, disk forensics, a synced profile, a backup) and grinding passwords offline. PBKDF2-SHA256 is cheap to accelerate on GPUs/ASICs, so raising the iteration count buys comparatively little.
-*   **The Defense:** Argon2id (t=3, m=64 MiB, p=1) via `@noble/hashes` — no new dependency. Each guess now costs real memory, which is what actually prices an attacker out. Existing PBKDF2 vaults still open and are transparently re-encrypted on the next unlock, so nobody is locked out. Covered by `tests/crypto.test.ts`, including the legacy-migration path.
-
-### 5.2 Password policy
-*   **The Threat:** a memory-hard KDF does nothing for a password that sits in the attacker's first thousand guesses.
-*   **The Defense:** `src/lib/password.ts` enforces a 10-character minimum and rejects common passwords (including leetspeak variants), keyboard/alphabet runs, and low-variety strings, on both create and change. Dependency-free — a wallet should not pull a multi-megabyte wordlist into the bundle, and this catches the failure modes that actually occur.
-
-### 5.3 Token-2022 no longer fail-opens in the swap drain check
-*   **The Threat:** `simulateTokenSpend` derived the associated token account assuming the classic SPL Token program. For a Token-2022 mint that yields the wrong address, the balance read fails, and the check silently returns "no opinion" — on exactly the token type that can carry transfer fees and a permanent delegate.
-*   **The Defense:** resolve the mint account's owner (which *is* its token program) and derive the ATA under it.
-
-### 5.4 CSP locked down
-*   Moved from `script-src 'self'; object-src 'self'` to a `default-src 'none'` baseline with explicit allowances, plus `base-uri 'none'`, `form-action 'none'`, `frame-src 'none'` and `frame-ancestors 'none'`. `connect-src` stays broad because users may point the wallet at an arbitrary custom RPC; that remains a documented trade-off rather than a silent one.
-
-### 5.5 Homograph / punycode warning
-*   Every approval screen (connect, sign-in, sign message, sign transaction) now warns when the requesting origin is a punycode domain, which can render as a familiar-looking name.
-
-### 5.6 Clipboard auto-clear made honest
-*   **What was wrong:** the 25-second clipboard wipe ran on a `setTimeout` inside the popup. Chrome destroys the popup when it loses focus — exactly what happens when the user switches away to paste — so the timer almost never fired. When it *did* fire (popup left open) it wiped an address the user had not pasted yet. It mostly did not help, and occasionally did harm.
-*   **The fix:** the auto-clear now applies only to secrets (recovery phrase, private key) and is documented as best-effort. The user-facing "clear your clipboard after" guidance is the real control.
-
-### 5.7 Removed `signMessageLocal`
-*   Dead code with no caller that signed raw bytes with the active key and no transaction guard. Deleted rather than guarded — an unreachable signing primitive is still a signing primitive.
+- **Keys stay in session storage while unlocked.** Chrome stops the background worker after about 30 seconds. Keys held only in its memory would mean typing the password every half minute.
+- **`connect-src` allows any https address,** because you can enter your own server. Scripts, frames and forms from outside are blocked.
+- **Version 1 transactions can be read but not signed.** They keep fee settings outside the instructions the preview checks.
+- **Going back to version 1.0 is not supported.** 1.1 encrypts more on first unlock, and 1.0 can't read the result. Your recovery phrase works in both.
+- **Builds are repeatable** on the same Node version. Releases built by the workflow carry a GitHub attestation; the README shows how to check it.
