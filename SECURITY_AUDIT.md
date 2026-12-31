@@ -33,7 +33,7 @@ Descriptions are kept general because 1.0 is still installed in places. **If you
 
 - Eight test files with attack cases and ordinary cases side by side, so that a guard that blocks honest use also fails.
 - The built extension in Brave: create a wallet, connect a page, sign a message and a sign-in, then attack it from the page (privileged messages, framing, reading extension files). Signatures were verified the way a website verifies them.
-- Real swap transactions from Jupiter, simulated on mainnet with a public address and never signed. SOL to USDC was confirmed this way; USDC to SOL only in the tests.
+- Real swap transactions from Jupiter, simulated on mainnet with a public address and never signed. Both directions were confirmed this way.
 
 ## Open points
 

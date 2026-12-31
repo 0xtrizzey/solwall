@@ -3,6 +3,7 @@ import { suite } from "./helpers";
 import { Keypair, PublicKey } from "@solana/web3.js";
 import { fetchPrices } from "../src/lib/prices";
 import { fetchActivity, fetchKnownHoldings, fetchTokenHoldings, isMainnet, waitForSignature } from "../src/lib/rpc";
+import { readAccounts } from "../src/lib/accounts";
 import { getAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "../src/lib/spl";
 import { KNOWN_TOKENS, WSOL_MINT } from "../src/lib/tokens";
 
@@ -25,6 +26,15 @@ const limited = (owner = TOKEN_PROGRAM_ID) =>
   t.check(!r.complete && r.holdings.length === 1, "a refusing server still yields the well-known tokens, marked incomplete");
   t.check(r.holdings[0].symbol === "USDC" && r.holdings[0].rawAmount === "842150000" && r.holdings[0].ata === ata, "amount and account are right");
   t.check((await fetchKnownHoldings(limited(me), me.toBase58())).length === 0, "an account of another program is not counted");
+
+  const many = Array.from({ length: 23 }, () => Keypair.generate().publicKey);
+  const small = {
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => {
+      if (ks.length > 10) throw new Error("A maximum of 10 accounts is allowed");
+      return ks.map((k) => ({ owner: k }));
+    },
+  } as any;
+  t.check((await readAccounts(small, many)).map((a) => String(a!.owner)).join() === many.join(), "23 accounts are read in parts the default server allows, in order");
 
   let polls = 0;
   const flaky = {

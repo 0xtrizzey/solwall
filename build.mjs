@@ -22,7 +22,7 @@ mkdirSync(dist, { recursive: true });
 const common = {
   bundle: true,
   format: "iife",
-  target: ["chrome111"],
+  target: ["chrome114"],
   outdir: dist,
   minify: true,
   sourcemap: false,

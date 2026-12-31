@@ -33,7 +33,10 @@ function tokenAcc(mint: PublicKey, owner: PublicKey, amount: bigint, o: { delega
 const rpc = (before: Record<string, Acc>, after: Record<string, Acc>, err: (n: number) => unknown = () => null) => {
   let calls = 0;
   return {
-    getMultipleAccountsInfo: async (ks: PublicKey[]) => ks.map((k) => before[k.toBase58()] ?? null),
+    getMultipleAccountsInfo: async (ks: PublicKey[]) => {
+      if (ks.length > 10) throw new Error("A maximum of 10 accounts is allowed"); // as the default server does
+      return ks.map((k) => before[k.toBase58()] ?? null);
+    },
     getAccountInfo: async () => null,
     getAddressLookupTable: async () => ({ value: null }),
     simulateTransaction: async (_: unknown, c: any) => {
@@ -60,6 +63,11 @@ const has = (a: TxAnalysis, re: RegExp) => a.dangers.some((d) => re.test(d));
   t.check(has(a, /almost all SOL/), "ATTACK the same, split over two transactions");
   a = await run([build(send(1e9))], rpc(flat, { [me.toBase58()]: wallet(4e9) }));
   t.check(!has(a, /almost all SOL/), "an ordinary payment is not flagged");
+
+  // Real swaps touch 12 to 40 accounts, more than the default server reads at once.
+  const crowd = new TransactionInstruction({ programId: new PublicKey(JUP), data: Buffer.from([1]), keys: Array.from({ length: 23 }, () => ({ pubkey: Keypair.generate().publicKey, isSigner: false, isWritable: true })) });
+  a = await run([build(crowd)], rpc(flat, { [me.toBase58()]: wallet(4e9) }));
+  t.check(a.txs[0].status === "ok" && a.changes[0].raw === -1000000000n, "a transaction with 24 writable accounts can be checked on the default server");
 
   a = await run([build(SystemProgram.assign({ accountPubkey: me, programId: thief }))]);
   t.check(has(a, /control of your whole account/), "ATTACK System Assign is flagged");
@@ -88,8 +96,16 @@ const has = (a: TxAnalysis, re: RegExp) => a.dangers.some((d) => re.test(d));
   a = await run([Uint8Array.from([1, 2, 3])]);
   t.check(!a.verified && has(a, /can't be read/), "unreadable bytes are flagged");
 
+  a = await run([xfer], rpc(flat, { [me.toBase58()]: wallet(5e9 - 2_039_280), [ata.toBase58()]: tokenAcc(USDC, me, 7n) }));
+  t.check(a.rent === 2_039_280n, "rent of a new account of the user is measured");
+  a = await run([xfer], rpc(mine, flat));
+  t.check(a.rent === -2_039_280n, "ATTACK rent of a closed account that goes elsewhere shows up as a loss");
+  const wrapped = { ...tokenAcc(new PublicKey(WSOL_MINT), me, 3_000_000_000n)!, lamports: 3_002_039_280 };
+  a = await run([xfer], rpc(flat, { ...flat, [ata.toBase58()]: wrapped }));
+  t.check(a.rent === 2_039_280n, "wrapped SOL itself is not counted as rent");
+
   // ---- swap guard ----
-  const base: TxAnalysis = { txs: [{} as any], changes: [], dangers: [], verified: true, feeLamports: 5000n };
+  const base: TxAnalysis = { txs: [{} as any], changes: [], dangers: [], verified: true, feeLamports: 5000n, rent: 0n };
   const ch = (mint: string, raw: bigint) => ({ mint, raw, symbol: null, decimals: 6 });
   const usdc = USDC.toBase58();
   const stopped = (over: Partial<TxAnalysis>, want: any) => {
@@ -101,9 +117,12 @@ const has = (a: TxAnalysis, re: RegExp) => a.dangers.some((d) => re.test(d));
     }
   };
   const buy = { inMint: WSOL_MINT, outMint: usdc, inRaw: 1_000_000_000n, minOutRaw: 58_000_000n };
-  const good = [ch("SOL", -1_002_100_000n), ch(usdc, 58_100_000n)];
+  const good = [ch("SOL", -1_000_005_000n), ch(usdc, 58_100_000n)];
   t.check(!stopped({ changes: good }, buy), "honest SOL to USDC swap passes");
-  t.check(!stopped({ changes: [ch("SOL", 990_000_000n), ch(usdc, -60_000_000n)] }, { inMint: usdc, outMint: WSOL_MINT, inRaw: 60_000_000n, minOutRaw: 991_000_000n }), "honest USDC to SOL swap passes");
+  t.check(!stopped({ rent: 2_039_280n, changes: [ch("SOL", 988_955_720n), ch(usdc, -60_000_000n)] }, { inMint: usdc, outMint: WSOL_MINT, inRaw: 60_000_000n, minOutRaw: 991_000_000n }), "honest USDC to SOL swap passes");
+  t.check(!stopped({ rent: 2_039_280n, changes: [ch("SOL", -1_002_044_280n), ch(usdc, 58_100_000n)] }, buy), "opening the user's own token account is allowed for");
+  t.check(stopped({ changes: [ch("SOL", -1_014_000_000n), ch(usdc, 58_100_000n)] }, buy), "ATTACK swap that skims 0.014 SOL on top is stopped");
+  t.check(stopped({ changes: [ch("SOL", -5000n), ch(usdc, -500_000n)] }, { inMint: usdc, outMint: WSOL_MINT, inRaw: 500_000n, minOutRaw: 8_000_000n }), "ATTACK small swap to SOL that pays out nothing is stopped");
   t.check(stopped({ changes: good, verified: false }, buy), "ATTACK unverifiable swap is stopped");
   t.check(stopped({ changes: [ch("SOL", -4_000_000_000n), ch(usdc, 58_100_000n)] }, buy), "ATTACK swap taking more SOL is stopped");
   t.check(stopped({ changes: [ch("SOL", -1_000_000_000n)] }, buy), "ATTACK swap that pays out nothing is stopped");

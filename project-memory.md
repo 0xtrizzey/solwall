@@ -23,10 +23,10 @@ npm run dev      # http://127.0.0.1:8331/dev.html?demo (?demo=empty|limited|offl
 - `dist/` is generated — edit `src/`.
 
 ## Current state
-- 2026-12-30: version 1.1.0 on branch `fix/security-hardening`, PR 10, reviewed (four findings fixed), not merged. Tristan approved merge and release. Findings in `SECURITY_AUDIT.md`.
-- Until 1.1 is released, public 1.0 users have the old holes: merge and release close together.
+- 2026-12-31: version 1.1.0 merged and released (PR 10). Findings in `SECURITY_AUDIT.md`.
+- The default server reads at most 10 accounts per request: use `readAccounts` in `src/lib/accounts.ts`. The swap check measures fee and rent exactly, without a flat allowance.
 - Start screen art: nine options in `docs/design/art-options.html`, Tristan picks; now in use: no. 1 (`src/popup/sunrise.tsx`).
-- Next: wait for green CodeQL, squash-merge PR 10 (own subject and body, no trailers), tag v1.1.0, check the release; repeat the live swap simulation (rate-limited on the last run); then close PRs #5, #8, #9 if obsolete and pick the art.
+- Next: after the release, pick the art; optional: remove old co-author lines (needs a history rewrite) and the public `CLAUDE.md` and `.claude/`.
 <!-- one line, maintained by /handoff -->
 
 ## Ideas

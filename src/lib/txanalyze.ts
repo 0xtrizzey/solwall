@@ -12,6 +12,7 @@
 //   state after the signature, so it is a warning and not a reassurance.
 
 import { PublicKey, VersionedTransaction, type AddressLookupTableAccount, type Connection } from "@solana/web3.js";
+import { readAccounts } from "./accounts";
 import { bytesFromB64, formatRaw, truncateAddress } from "./format";
 import { TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "./spl";
 import { KNOWN_TOKENS, WSOL_MINT } from "./tokens";
@@ -39,6 +40,8 @@ export interface TxReview {
   dangers: string[];
   /** the owner's lamports before this transaction, once known */
   solBefore?: number;
+  /** lamports newly locked in the owner's own token accounts; closing one gives them back */
+  rent?: bigint;
   lines: TxLine[];
   programs: string[];
   unknownPrograms: number;
@@ -54,6 +57,8 @@ export interface TxAnalysis {
   /** false if at least one transaction could not be simulated successfully */
   verified: boolean;
   feeLamports: bigint;
+  /** sum of `rent` over all transactions */
+  rent: bigint;
 }
 
 const SYSTEM = "11111111111111111111111111111111";
@@ -244,8 +249,11 @@ export function compareAccounts(
   addresses: string[],
   before: (RawAccount | null)[],
   after: (RawAccount | null)[],
-): { sol: bigint; tokens: Map<string, bigint>; dangers: string[] } {
+): { sol: bigint; rent: bigint; tokens: Map<string, bigint>; dangers: string[] } {
   let solChange = 0n;
+  let rent = 0n;
+  // Wrapped SOL is counted as a token, so only the rest of its lamports is rent.
+  const locked = (acc: RawAccount, t: TokenState) => BigInt(acc.lamports) - (t.mint === WSOL_MINT ? t.amount : 0n);
   const tokens = new Map<string, bigint>();
   const dangers: string[] = [];
   const add = (mint: string, v: bigint) => tokens.set(mint, (tokens.get(mint) ?? 0n) + v);
@@ -262,8 +270,14 @@ export function compareAccounts(
     }
     const a = readToken(pre);
     const b = readToken(post);
-    if (a?.owner === owner) add(a.mint, -a.amount);
-    if (b?.owner === owner) add(b.mint, b.amount);
+    if (a?.owner === owner) {
+      add(a.mint, -a.amount);
+      rent -= locked(pre!, a);
+    }
+    if (b?.owner === owner) {
+      add(b.mint, b.amount);
+      rent += locked(post!, b);
+    }
     if (a?.owner === owner && b && b.owner !== owner) dangers.push("Hands one of your token accounts to someone else.");
     if (b?.owner === owner) {
       if (b.delegate && b.delegate !== owner && b.delegated > 0n && (a?.delegate !== b.delegate || b.delegated > a.delegated)) {
@@ -275,7 +289,7 @@ export function compareAccounts(
     }
   });
   for (const [m, v] of tokens) if (v === 0n) tokens.delete(m);
-  return { sol: solChange, tokens, dangers };
+  return { sol: solChange, rent, tokens, dangers };
 }
 
 async function loadTables(conn: Connection, tx: VersionedTransaction): Promise<AddressLookupTableAccount[]> {
@@ -339,7 +353,7 @@ async function reviewOne(conn: Connection, bytes: Uint8Array, owner: string): Pr
     }
     if (writable.length > 100) return review;
     const [before, sim] = await Promise.all([
-      conn.getMultipleAccountsInfo(writable.map((k) => new PublicKey(k)), "confirmed"),
+      readAccounts(conn, writable.map((k) => new PublicKey(k))),
       conn.simulateTransaction(tx, {
         sigVerify: false,
         replaceRecentBlockhash: true,
@@ -361,6 +375,7 @@ async function reviewOne(conn: Connection, bytes: Uint8Array, owner: string): Pr
       post.map((a) => a && { lamports: a.lamports, owner: a.owner, data: bytesFromB64(a.data[0] ?? "") }),
     );
     review.solBefore = before[writable.indexOf(owner)]?.lamports;
+    review.rent = diff.rent;
     if (diff.sol !== 0n) review.changes.push({ mint: "SOL", symbol: "SOL", raw: diff.sol, decimals: 9 });
     for (const [mint, raw] of diff.tokens) {
       review.changes.push({ mint, symbol: KNOWN_TOKENS[mint]?.symbol ?? null, raw, decimals: await decimalsOf(conn, mint) });
@@ -401,13 +416,12 @@ export async function analyzeTransactions(conn: Connection, txs: Uint8Array[], o
     dangers: [...dangers],
     verified: reviews.length > 0 && reviews.every((r) => r.status === "ok"),
     feeLamports: reviews.reduce((n, r) => n + r.feeLamports, 0n),
+    rent: reviews.reduce((n, r) => n + (r.rent ?? 0n), 0n),
   };
 }
 
 // ---- swap guard ----
 
-/** Rent for new token accounts plus fees that a legitimate swap may cost on top. */
-const SWAP_SOL_OVERHEAD = 15_000_000n;
 
 export class SecurityError extends Error {}
 
@@ -426,13 +440,14 @@ export function assertSwapMatches(a: TxAnalysis, want: { inMint: string; outMint
   const raw = (mint: string) => a.changes.find((c) => c.mint === mint)?.raw ?? 0n;
   // Swaps wrap and unwrap SOL on the way, so native and wrapped count as one sum.
   // Looking at native SOL alone would let wrapped SOL leave the wallet unnoticed.
-  const change = (mint: string) => (mint === WSOL_MINT ? raw("SOL") + raw(WSOL_MINT) : raw(mint));
+  // The network fee and the rent locked in the user's own accounts are measured and
+  // added back. A flat allowance would let a small swap pay out nothing at all.
+  const change = (mint: string) => (mint === WSOL_MINT ? raw("SOL") + raw(WSOL_MINT) + a.feeLamports + a.rent : raw(mint));
   const solIn = want.inMint === WSOL_MINT ? want.inRaw : 0n;
-  if (-change(WSOL_MINT) > solIn + SWAP_SOL_OVERHEAD || (want.inMint !== WSOL_MINT && -change(want.inMint) > want.inRaw)) {
+  if (-change(WSOL_MINT) > solIn || (want.inMint !== WSOL_MINT && -change(want.inMint) > want.inRaw)) {
     throw new SecurityError("Stopped: the swap would take more than the amount you entered. Nothing was sent.");
   }
-  const slack = want.outMint === WSOL_MINT ? SWAP_SOL_OVERHEAD : 0n;
-  if (change(want.outMint) + slack < want.minOutRaw) {
+  if (change(want.outMint) < want.minOutRaw) {
     throw new SecurityError("Stopped: you would receive less than quoted. Nothing was sent.");
   }
   const allowed = new Set(["SOL", want.inMint, want.outMint]);

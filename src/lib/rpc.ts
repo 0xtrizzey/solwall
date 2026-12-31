@@ -7,6 +7,7 @@ import {
   Transaction,
   type ParsedTransactionWithMeta,
 } from "@solana/web3.js";
+import { readAccounts } from "./accounts";
 import { NETWORKS, type NetworkId } from "./types";
 import {
   TOKEN_PROGRAM_ID,
@@ -92,7 +93,7 @@ export async function fetchKnownHoldings(conn: Connection, owner: string): Promi
   const ownerPk = new PublicKey(owner);
   const known = Object.values(KNOWN_TOKENS);
   const atas = known.map((t) => getAssociatedTokenAddress(new PublicKey(t.mint), ownerPk, TOKEN_PROGRAM_ID));
-  const infos = await conn.getMultipleAccountsInfo(atas, "confirmed");
+  const infos = await readAccounts(conn, atas);
   return infos.flatMap((info, i) => {
     if (!info?.owner.equals(TOKEN_PROGRAM_ID) || info.data.length !== 165) return [];
     const raw = new DataView(info.data.buffer, info.data.byteOffset, info.data.byteLength).getBigUint64(64, true);
