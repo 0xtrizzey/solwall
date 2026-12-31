@@ -40,9 +40,9 @@ export function imitatedToken(mint: string, symbol: string, name: string): strin
 
 const METADATA_PROGRAM_ID = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
 
-export function metadataPda(mint: PublicKey): PublicKey {
-  const [pda] = PublicKey.findProgramAddressSync(
-    [new TextEncoder().encode("metadata"), METADATA_PROGRAM_ID.toBuffer(), mint.toBuffer()],
+export async function metadataPda(mint: PublicKey): Promise<PublicKey> {
+  const [pda] = await PublicKey.findProgramAddress(
+    [new TextEncoder().encode("metadata"), METADATA_PROGRAM_ID.toBytes(), mint.toBytes()],
     METADATA_PROGRAM_ID,
   );
   return pda;
@@ -81,7 +81,7 @@ const metaCache = new Map<string, OnchainMeta | null>();
 export async function fetchOnchainMeta(conn: Connection, mint: string): Promise<OnchainMeta | null> {
   if (metaCache.has(mint)) return metaCache.get(mint)!;
   try {
-    const info = await conn.getAccountInfo(metadataPda(new PublicKey(mint)));
+    const info = await conn.getAccountInfo(await metadataPda(new PublicKey(mint)));
     const meta = info ? parseMetadataAccount(new Uint8Array(info.data)) : null;
     metaCache.set(mint, meta);
     return meta;

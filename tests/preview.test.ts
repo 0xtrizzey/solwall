@@ -1,15 +1,16 @@
 // What the user is shown before signing, and what a swap may do.
 import { suite } from "./helpers";
-import { Keypair, NONCE_ACCOUNT_LENGTH, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction, ComputeBudgetProgram } from "@solana/web3.js";
+import { randomKeypair } from "../src/lib/keyring";
+import { NONCE_ACCOUNT_LENGTH, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction, ComputeBudgetProgram } from "@solana/web3.js";
 import { analyzeTransactions, assertSwapMatches, SecurityError, type TxAnalysis } from "../src/lib/txanalyze";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, TOKEN_PROGRAM_ID, transferCheckedInstruction } from "../src/lib/spl";
 import { WSOL_MINT } from "../src/lib/tokens";
 import { impactAccepted, parseQuote } from "../src/lib/jupiter";
 
 const t = suite("PREVIEW");
-const me = Keypair.generate().publicKey;
-const thief = Keypair.generate().publicKey;
-const ata = Keypair.generate().publicKey;
+const me = randomKeypair().publicKey;
+const thief = randomKeypair().publicKey;
+const ata = randomKeypair().publicKey;
 const USDC = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
 const JUP = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
 const build = (...instructions: TransactionInstruction[]) =>
@@ -65,7 +66,7 @@ const has = (a: TxAnalysis, re: RegExp) => a.dangers.some((d) => re.test(d));
   t.check(!has(a, /almost all SOL/), "an ordinary payment is not flagged");
 
   // Real swaps touch 12 to 40 accounts, more than the default server reads at once.
-  const crowd = new TransactionInstruction({ programId: new PublicKey(JUP), data: Buffer.from([1]), keys: Array.from({ length: 23 }, () => ({ pubkey: Keypair.generate().publicKey, isSigner: false, isWritable: true })) });
+  const crowd = new TransactionInstruction({ programId: new PublicKey(JUP), data: Buffer.from([1]), keys: Array.from({ length: 23 }, () => ({ pubkey: randomKeypair().publicKey, isSigner: false, isWritable: true })) });
   a = await run([build(crowd)], rpc(flat, { [me.toBase58()]: wallet(4e9) }));
   t.check(a.txs[0].status === "ok" && a.changes[0].raw === -1000000000n, "a transaction with 24 writable accounts can be checked on the default server");
 

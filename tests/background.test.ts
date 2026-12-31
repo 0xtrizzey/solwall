@@ -1,14 +1,14 @@
 // Attacks against the background service worker, through its real entry point.
 import { mockChrome, net, PASSWORD, suite, tick } from "./helpers";
 const env = mockChrome();
-import { Keypair, PublicKey, SystemProgram, Transaction, TransactionMessage, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, Transaction, TransactionMessage, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
 import { approvalWindowClosed, handleMessage, lockNow, newMnemonic } from "../src/background/handlers";
 import { route } from "../src/background/router";
 import { createEncryptedVault } from "../src/lib/crypto";
 import { b64FromBytes } from "../src/lib/format";
-import { deriveForScheme } from "../src/lib/keyring";
+import { deriveForScheme, randomKeypair } from "../src/lib/keyring";
 import type { BgRequest, Snapshot } from "../src/lib/types";
 
 const t = suite("BACKGROUND");
@@ -72,8 +72,8 @@ const APP = "https://app.example";
   const text = new TextEncoder().encode("Welcome to App. Nonce: 8f2k1");
   const sig = await answer(page(APP, "signMessage", { messageB64: b64FromBytes(text) }));
   t.check(nacl.sign.detached.verify(text, bs58.decode(sig.data.signatureB58), kp.publicKey.toBytes()), "consumer verifies the signature over the raw bytes");
-  const to = Keypair.generate().publicKey;
-  const blockhash = Keypair.generate().publicKey.toBase58();
+  const to = randomKeypair().publicKey;
+  const blockhash = randomKeypair().publicKey.toBase58();
   const ix = SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: to, lamports: 1 });
   const tm = new TransactionMessage({ payerKey: kp.publicKey, recentBlockhash: blockhash, instructions: [ix] });
   const v1 = new Uint8Array(180).fill(1);
@@ -114,8 +114,18 @@ const APP = "https://app.example";
   const back = VersionedTransaction.deserialize(Uint8Array.from(Buffer.from(out.data.signedTxsB64[0], "base64")));
   t.check(nacl.sign.detached.verify(back.message.serialize(), back.signatures[0], kp.publicKey.toBytes()), "signed v0 transaction verifies");
   const legacy = new Transaction({ feePayer: kp.publicKey, recentBlockhash: blockhash }).add(ix);
-  const lout = await answer(page(APP, "signTransaction", { txsB64: [b64FromBytes(legacy.serialize({ requireAllSignatures: false }))] }));
-  t.check(Transaction.from(Buffer.from(lout.data.signedTxsB64[0], "base64")).verifySignatures(), "signed legacy transaction verifies");
+  const lout = await answer(page(APP, "signTransaction", { txsB64: [b64FromBytes(await legacy.serialize({ requireAllSignatures: false }))] }));
+  t.check(await Transaction.from(Buffer.from(lout.data.signedTxsB64[0], "base64")).verifySignatures(), "signed legacy transaction verifies");
+  // Signing must add 64 bytes and change nothing else, or it signs what was not shown.
+  const cosigner = randomKeypair();
+  const two = new VersionedTransaction(new TransactionMessage({ payerKey: cosigner.publicKey, recentBlockhash: blockhash, instructions: [ix] }).compileToV0Message());
+  two.signatures[0] = nacl.sign.detached(two.message.serialize(), cosigner.secretKey);
+  const before = two.serialize();
+  const after = Uint8Array.from(Buffer.from((await answer(page(APP, "signTransaction", { txsB64: [b64FromBytes(before)] }))).data.signedTxsB64[0], "base64"));
+  t.check(after.length === before.length && after.every((b, i) => b === before[i] || (i >= 65 && i < 129)), "signing keeps the other signature and every message byte");
+  t.check(nacl.sign.detached.verify(before.slice(129), after.slice(65, 129), kp.publicKey.toBytes()), "our signature verifies over the bytes that arrived");
+  const foreign = new VersionedTransaction(new TransactionMessage({ payerKey: cosigner.publicKey, recentBlockhash: blockhash, instructions: [] }).compileToV0Message()).serialize();
+  t.check(!(await answer(page(APP, "signTransaction", { txsB64: [b64FromBytes(foreign)] }))).ok, "a transaction that needs no signature from us is refused");
   t.check(!(await page(APP, "signAndSendTransaction", { txsB64: [v0, v0] })).ok, "ATTACK sending two while showing one is refused");
   const v1tx = b64FromBytes(v1);
   for (const [n, p] of Object.entries({ "not a list": "x", empty: [], number: [5], garbage: ["AAAA"], oversized: ["A".repeat(5000)], "version 1": [v1tx], "51 items": Array(51).fill(v0) })) {
@@ -134,6 +144,7 @@ const APP = "https://app.example";
   const lost = [
     await answers(async () => { throw new TypeError("Failed to fetch"); }),
     await answers(http(504, "gateway timeout")),
+    await answers(http(503, { jsonrpc: "2.0", id: 1, error: { code: -32603, message: "upstream timed out" } })),
   ].flat();
   t.check(lost.every((r) => r.ok && bs58.decode(r.data.signature).length === 64), "a lost answer yields the signature to look up, not a failure");
   t.check(lost[1].data.signature === bs58.encode(back.signatures[0]), "that signature is the one of the transaction");
@@ -142,6 +153,7 @@ const APP = "https://app.example";
     await answers(http(403, "blocked")),
   ].flat();
   t.check(no.every((r) => !r.ok), "a clear refusal stays an error");
+  t.check(no[1].error.startsWith("Insufficient balance") && no[3].error.includes("rate-limiting"), "the reason for a refusal is told");
 
   // ---- approval windows ----
   const closing = page(APP, "signMessage", { messageB64: b64FromBytes(text) });
@@ -169,7 +181,7 @@ const APP = "https://app.example";
   t.check(!(await page(APP, "signTransaction", { txsB64: [v0] })).ok, "revoked site can no longer ask");
 
   // ---- races ----
-  const writes = Array.from({ length: 12 }, (_, i) => popup({ type: "addAddress", address: Keypair.generate().publicKey.toBase58(), name: `C${i}` }));
+  const writes = Array.from({ length: 12 }, (_, i) => popup({ type: "addAddress", address: randomKeypair().publicKey.toBase58(), name: `C${i}` }));
   await Promise.all(writes);
   snap = (await popup({ type: "getSnapshot" })).data;
   t.check(snap.addressBook!.length === 12, "twelve parallel writes lose nothing");
@@ -177,7 +189,7 @@ const APP = "https://app.example";
   const live = structuredClone(env.session["solwall.session"]); // unlocking 25 times would only measure Argon2
   for (let i = 0; i < 25; i++) {
     env.session["solwall.session"] = structuredClone(live);
-    const w = popup({ type: "addAddress", address: Keypair.generate().publicKey.toBase58(), name: "r" });
+    const w = popup({ type: "addAddress", address: randomKeypair().publicKey.toBase58(), name: "r" });
     await tick(i % 6);
     await lockNow();
     await w;
@@ -196,9 +208,9 @@ const APP = "https://app.example";
 
   // ---- migration from 1.0 ----
   const old = newMnemonic();
-  const imported = Keypair.generate();
+  const imported = randomKeypair();
   const addr = (i: number) => deriveForScheme(old, "bip44", i).publicKey.toBase58();
-  const evil = Keypair.generate().publicKey.toBase58();
+  const evil = randomKeypair().publicKey.toBase58();
   await popup({ type: "resetWallet" });
   t.check(Object.keys(env.local).length === 0 && Object.keys(env.session).length === 0, "reset leaves nothing behind");
   const v = await createEncryptedVault(

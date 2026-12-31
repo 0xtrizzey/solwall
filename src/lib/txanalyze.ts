@@ -104,7 +104,7 @@ const short = (k?: string) => (k && k !== "?" ? truncateAddress(k) : "an address
 function decodeInstructions(tx: VersionedTransaction, tables: AddressLookupTableAccount[] | null): Ix[] {
   const msg = tx.message;
   // Without the lookup tables the extra accounts stay "?" and never get guessed.
-  let keyAt = (i: number) => msg.staticAccountKeys[i]?.toBase58() ?? "?";
+  let keyAt = (i: number): string => msg.staticAccountKeys[i]?.toBase58() ?? "?";
   if (tables) {
     const all = msg.getAccountKeys({ addressLookupTableAccounts: tables });
     keyAt = (i) => all.get(i)?.toBase58() ?? "?";
@@ -215,7 +215,7 @@ function feeOf(tx: VersionedTransaction, ixs: Ix[], owner: string): bigint {
 // ---- before/after comparison ----
 
 interface RawAccount {
-  lamports: number;
+  lamports: bigint;
   owner: string;
   data: Uint8Array;
 }
@@ -253,7 +253,7 @@ export function compareAccounts(
   let solChange = 0n;
   let rent = 0n;
   // Wrapped SOL is counted as a token, so only the rest of its lamports is rent.
-  const locked = (acc: RawAccount, t: TokenState) => BigInt(acc.lamports) - (t.mint === WSOL_MINT ? t.amount : 0n);
+  const locked = (acc: RawAccount, t: TokenState) => acc.lamports - (t.mint === WSOL_MINT ? t.amount : 0n);
   const tokens = new Map<string, bigint>();
   const dangers: string[] = [];
   const add = (mint: string, v: bigint) => tokens.set(mint, (tokens.get(mint) ?? 0n) + v);
@@ -262,8 +262,8 @@ export function compareAccounts(
     const pre = before[i];
     const post = after[i];
     if (address === owner) {
-      solChange = BigInt(post?.lamports ?? 0) - BigInt(pre?.lamports ?? 0);
-      if (post && post.owner !== SYSTEM && post.lamports > 0) {
+      solChange = (post?.lamports ?? 0n) - (pre?.lamports ?? 0n);
+      if (post && post.owner !== SYSTEM && post.lamports > 0n) {
         dangers.push("Gives control of your whole account to another program. You could lose access to all SOL in it.");
       }
       return;
@@ -293,7 +293,7 @@ export function compareAccounts(
 }
 
 async function loadTables(conn: Connection, tx: VersionedTransaction): Promise<AddressLookupTableAccount[]> {
-  const lookups = tx.message.addressTableLookups ?? [];
+  const lookups = "addressTableLookups" in tx.message ? tx.message.addressTableLookups : [];
   return Promise.all(
     lookups.map(async (l) => {
       const table = (await conn.getAddressLookupTable(l.accountKey)).value;
@@ -363,7 +363,7 @@ async function reviewOne(conn: Connection, bytes: Uint8Array, owner: string): Pr
     ]);
     if (sim.value.err) {
       review.status = "fails";
-      review.err = (typeof sim.value.err === "string" ? sim.value.err : JSON.stringify(sim.value.err)).slice(0, 120);
+      review.err = (typeof sim.value.err === "string" ? sim.value.err : JSON.stringify(sim.value.err, (_, v) => (typeof v === "bigint" ? String(v) : v))).slice(0, 120);
       return review;
     }
     const post = sim.value.accounts;
@@ -371,10 +371,10 @@ async function reviewOne(conn: Connection, bytes: Uint8Array, owner: string): Pr
     const diff = compareAccounts(
       owner,
       writable,
-      before.map((a) => a && { lamports: a.lamports, owner: a.owner.toBase58(), data: new Uint8Array(a.data) }),
-      post.map((a) => a && { lamports: a.lamports, owner: a.owner, data: bytesFromB64(a.data[0] ?? "") }),
+      before.map((a) => a && { lamports: BigInt(a.lamports), owner: a.owner.toBase58(), data: new Uint8Array(a.data) }),
+      post.map((a) => a && { lamports: BigInt(a.lamports), owner: String(a.owner), data: bytesFromB64(a.data[0] ?? "") }),
     );
-    review.solBefore = before[writable.indexOf(owner)]?.lamports;
+    review.solBefore = Number(before[writable.indexOf(owner)]?.lamports ?? 0);
     review.rent = diff.rent;
     if (diff.sol !== 0n) review.changes.push({ mint: "SOL", symbol: "SOL", raw: diff.sol, decimals: 9 });
     for (const [mint, raw] of diff.tokens) {

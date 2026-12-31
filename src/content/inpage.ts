@@ -127,14 +127,14 @@ class ProviderPublicKey {
 
 // ---- transaction (de)serialization against the dApp's own objects ----
 
-function serializeTx(tx: any): string {
+async function serializeTx(tx: any): Promise<string> {
   if (typeof tx?.serialize === "function" && tx?.message !== undefined) {
     // VersionedTransaction — serialize() gives the full wire format.
     return toB64(tx.serialize());
   }
   if (typeof tx?.serialize === "function") {
     // Legacy Transaction.
-    return toB64(new Uint8Array(tx.serialize({ requireAllSignatures: false, verifySignatures: false })));
+    return toB64(new Uint8Array(await tx.serialize({ requireAllSignatures: false, verifySignatures: false }))); // a promise since web3.js 3
   }
   throw new Error("Unsupported transaction object");
 }
@@ -235,17 +235,17 @@ class SolwallProvider {
   }
 
   async signTransaction(tx: any): Promise<any> {
-    const res = await request("signTransaction", { txsB64: [serializeTx(tx)] });
+    const res = await request("signTransaction", { txsB64: [await serializeTx(tx)] });
     return applySignedBytes(tx, res.signedTxsB64[0], res.publicKey);
   }
 
   async signAllTransactions(txs: any[]): Promise<any[]> {
-    const res = await request("signAllTransactions", { txsB64: txs.map(serializeTx) });
+    const res = await request("signAllTransactions", { txsB64: await Promise.all(txs.map(serializeTx)) });
     return txs.map((tx, i) => applySignedBytes(tx, res.signedTxsB64[i], res.publicKey));
   }
 
   async signAndSendTransaction(tx: any, _opts?: unknown): Promise<{ signature: string; publicKey: ProviderPublicKey }> {
-    const res = await request("signAndSendTransaction", { txsB64: [serializeTx(tx)] });
+    const res = await request("signAndSendTransaction", { txsB64: [await serializeTx(tx)] });
     return { signature: res.signature, publicKey: new ProviderPublicKey(res.publicKey) };
   }
 

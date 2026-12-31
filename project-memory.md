@@ -25,6 +25,7 @@ npm run dev      # http://127.0.0.1:8331/dev.html?demo (?demo=empty|limited|offl
 ## Current state
 - 2026-12-31: version 1.1.0 merged and released (PR 10). Findings in `SECURITY_AUDIT.md`.
 - The default server reads at most 10 accounts per request: use `readAccounts` in `src/lib/accounts.ts`. The swap check measures fee and rent exactly, without a flat allowance.
+- 2026-12-31: all packages updated for 1.1.1, `@solana/web3.js` 3. Its keys and signing need Ed25519 in WebCrypto (newer Chrome), so keys come from tweetnacl (`src/lib/keyring.ts`), `signTransaction` in `src/lib/txbytes.ts` signs the bytes as they arrived, and `src/lib/broadcast.ts` sends without the library, which drops the server's error text.
 - Start screen art: nine options in `docs/design/art-options.html`, Tristan picks; now in use: no. 1 (`src/popup/sunrise.tsx`).
 - Next: after the release, pick the art; optional: remove old co-author lines (needs a history rewrite) and the public `CLAUDE.md` and `.claude/`.
 <!-- one line, maintained by /handoff -->

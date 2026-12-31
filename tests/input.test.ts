@@ -1,7 +1,8 @@
 // Amounts, recipients, untrusted labels, and a time-boxed fuzz run over parsers.
 import { mockChrome, suite } from "./helpers";
 mockChrome();
-import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
+import { randomKeypair } from "../src/lib/keyring";
+import { PublicKey, SystemProgram } from "@solana/web3.js";
 import { formatRaw, parseAmount, rawToText } from "../src/lib/format";
 import { checkRecipient, classifyRecipient, findLookalike, parseAddress } from "../src/lib/recipient";
 import { cleanLabel, hasUnsafeChars } from "../src/lib/text";
@@ -30,15 +31,15 @@ const t = suite("INPUT");
   t.check(ok, "20,000 random amounts survive text and back unchanged");
 
   // ---- recipients ----
-  const a = Keypair.generate().publicKey.toBase58();
+  const a = randomKeypair().publicKey.toBase58();
   t.check(parseAddress(` ${a} `)?.toBase58() === a && !parseAddress(a.slice(1) + "0") && !parseAddress("1".repeat(44)) && !parseAddress(""), "only canonical addresses parse");
   const book = [{ address: a, name: "Kim" }];
-  const poison = a.slice(0, 4) + Keypair.generate().publicKey.toBase58().slice(4, -4) + a.slice(-4);
+  const poison = a.slice(0, 4) + randomKeypair().publicKey.toBase58().slice(4, -4) + a.slice(-4);
   const i = [...a].findIndex((c) => /[a-km-z]/.test(c) && !/[OIl]/.test(c.toUpperCase()));
   const swapped = a.slice(0, i) + a[i].toUpperCase() + a.slice(i + 1);
   t.check(findLookalike(poison, book)?.name === "Kim", "ATTACK address with the same ends is flagged");
   t.check(findLookalike(swapped, book)?.name === "Kim", "ATTACK address differing only in letter case is flagged");
-  t.check(!findLookalike(a, book) && !findLookalike(Keypair.generate().publicKey.toBase58(), book), "the real contact and strangers are not flagged");
+  t.check(!findLookalike(a, book) && !findLookalike(randomKeypair().publicKey.toBase58(), book), "the real contact and strangers are not flagged");
   const pk = new PublicKey(a);
   const acc = (owner: PublicKey, len = 0, executable = false) => ({ owner, data: new Uint8Array(len), executable, lamports: 1 }) as any;
   t.check(classifyRecipient(pk, acc(TOKEN_PROGRAM_ID, 82))[0].level === "block", "sending to a token contract is blocked");

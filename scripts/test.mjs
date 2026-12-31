@@ -2,7 +2,7 @@
 // src modules, not a reimplementation) and runs them in node. Any non-zero exit
 // fails the run.
 //
-// web3.js ships CJS with dynamic require(), so the test bundles must be CJS —
+// Some packages ship CJS with dynamic require(), so the test bundles must be CJS —
 // an ESM bundle dies on `Dynamic require of "buffer" is not supported`.
 
 import { build } from "esbuild";

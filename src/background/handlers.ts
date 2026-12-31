@@ -3,7 +3,7 @@
 // only in chrome.storage.session (memory-only) and are wiped on lock,
 // auto-lock alarm, or browser exit.
 
-import { Connection, Keypair, PublicKey, SendTransactionError, Transaction, VersionedTransaction } from "@solana/web3.js";
+import { Connection, PublicKey } from "@solana/web3.js";
 import {
   createEncryptedVault,
   openVault,
@@ -21,6 +21,7 @@ import {
   isValidMnemonic,
   normalizeMnemonic,
   secretKeyToBase58,
+  type Keypair,
   seedFor,
   SOLANA_SCHEMES,
   type SchemeId,
@@ -31,6 +32,7 @@ import { parseRpcUrl, rpcUrl } from "../lib/rpc";
 import { parseAddress } from "../lib/recipient";
 import { cleanLabel } from "../lib/text";
 import { FIAT_CURRENCIES } from "../lib/prices";
+import { broadcast } from "../lib/broadcast";
 import { friendlyTxError } from "../lib/errors";
 import {
   AUTO_LOCK_MINUTES,
@@ -51,7 +53,7 @@ import {
 } from "../lib/types";
 import bs58 from "bs58";
 import nacl from "tweetnacl";
-import { isVersionedTransaction, looksLikeTransactionPayload, parseTransaction } from "../lib/txbytes";
+import { looksLikeTransactionPayload, parseTransaction, signTransaction } from "../lib/txbytes";
 import { buildSignInMessage, checkSignInInput, domainAllowed, parseSignInInput, signInDomainsIn, type SolanaSignInInput } from "../lib/siws";
 import { assertPasswordPolicy } from "../lib/password";
 import { isPageOrigin } from "./router";
@@ -116,10 +118,10 @@ function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
 
 async function accountActive(conn: Connection, pubkey: PublicKey): Promise<boolean> {
   const [bal, sigs] = await Promise.all([
-    conn.getBalance(pubkey).catch(() => 0),
+    conn.getBalance(pubkey).catch(() => 0n),
     conn.getSignaturesForAddress(pubkey, { limit: 1 }).catch(() => [] as unknown[]),
   ]);
-  return bal > 0 || sigs.length > 0;
+  return bal > 0n || sigs.length > 0;
 }
 
 async function discoverMnemonic(mnemonic: string): Promise<{ scheme: SchemeId; indices: number[] }> {
@@ -307,34 +309,9 @@ function keypairFor(secrets: SessionData["secrets"], pubkey: string): Keypair {
   throw new Error("Account not found in vault");
 }
 
-function signTxBytes(kp: Keypair, txBytes: Uint8Array): Uint8Array {
-  parseTransaction(txBytes); // size, version and shape
-  if (isVersionedTransaction(txBytes)) {
-    const vtx = VersionedTransaction.deserialize(txBytes);
-    vtx.sign([kp]);
-    return vtx.serialize();
-  }
-  const tx = Transaction.from(txBytes);
-  tx.partialSign(kp);
-  return new Uint8Array(tx.serialize({ requireAllSignatures: false, verifySignatures: false }));
-}
-
-/**
- * Send a signed transaction and return its signature.
- *
- * Only a clear refusal is an error. If the answer got lost, the transaction may
- * be on its way, so the caller gets the signature (known before sending) and
- * looks it up. Calling that a failure would make people send the same money twice.
- */
-async function broadcast(signed: Uint8Array): Promise<string> {
-  const conn = await activeConnection();
-  try {
-    return await conn.sendRawTransaction(signed, { skipPreflight: false, maxRetries: 3 });
-  } catch (e) {
-    const refused = e instanceof SendTransactionError || (e instanceof Error && /^4(?!08)\d\d /.test(e.message));
-    if (refused) throw e;
-    return bs58.encode(VersionedTransaction.deserialize(signed).signatures[0]);
-  }
+async function send(signed: Uint8Array): Promise<string> {
+  const prefs = await getPrefs();
+  return broadcast(rpcUrl(prefs.network, prefs.customRpcUrl), signed);
 }
 
 async function activeConnection(): Promise<Connection> {
@@ -700,8 +677,8 @@ export async function handleMessage(
         const { secrets } = await requireSession();
         if (!secrets.meta.active) throw new Error("No active account");
         const kp = keypairFor(secrets, secrets.meta.active.pubkey);
-        const signed = signTxBytes(kp, bytesFromB64(msg.txB64));
-        return ok({ signature: await broadcast(signed) });
+        const signed = signTransaction(kp, bytesFromB64(msg.txB64));
+        return ok({ signature: await send(signed) });
       }
 
       case "revokeSite":
@@ -935,11 +912,11 @@ async function resolveApproval(id: string, approved: boolean, chosenPubkey?: str
       return ok({ done: true });
     }
 
-    const signed = payload.txsB64.map((b64) => signTxBytes(kp, bytesFromB64(b64)));
+    const signed = payload.txsB64.map((b64) => signTransaction(kp, bytesFromB64(b64)));
     if (payload.send) {
       let signature: string;
       try {
-        signature = await broadcast(signed[0]);
+        signature = await send(signed[0]);
       } catch (e) {
         // The raw RPC error can contain the user's private endpoint.
         throw new Error(friendlyTxError(e));

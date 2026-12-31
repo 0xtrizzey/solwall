@@ -77,7 +77,7 @@ export function Send({ snap, nav, query }: { snap: Snapshot; nav: (r: string) =>
       if (asset.isNative && isNew && raw < NEW_ACCOUNT_MIN) {
         notes.unshift({ level: "block", text: "This account is new. The first transfer to it must be at least 0.00089088 SOL." });
       }
-      const total = fee == null || rent == null ? null : BigInt(fee) + rent;
+      const total = fee == null || rent == null ? null : fee + rent;
       const sol = portfolio.assets[0].raw;
       if (total != null && sol < total + (asset.isNative ? raw : 0n)) {
         notes.unshift({ level: "block", text: `You need ${formatRaw(total, 9)} SOL for the network fee${asset.isNative ? " on top of the amount" : ""}.` });
@@ -93,7 +93,7 @@ export function Send({ snap, nav, query }: { snap: Snapshot; nav: (r: string) =>
   const send = async (r: Review) => {
     try {
       const tx = await build(r); // fresh blockhash
-      const bytes = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+      const bytes = await tx.serialize({ requireAllSignatures: false, verifySignatures: false });
       const sent = await signAndSend(b64FromBytes(new Uint8Array(bytes)));
       if ("status" in sent) return setOutcome(sent);
       const { signature } = sent;

@@ -3,7 +3,11 @@
 // read as bugs. Never surface them — map to generic, actionable text instead.
 
 function rawMessage(e: unknown): string {
-  return e instanceof Error ? e.message : String(e ?? "");
+  const raw = e instanceof Error ? e.message : String(e ?? "");
+  // A production build of the Solana library reports numbers instead of words, so
+  // the HTTP status has to be taken from the error's details.
+  const status = (e as { context?: { statusCode?: unknown } } | null)?.context?.statusCode;
+  return typeof status === "number" ? `${status} ${raw}` : raw;
 }
 
 /** For data loads (balances, activity, quotes) — always generic. */
@@ -28,7 +32,7 @@ export function friendlyTxError(e: unknown): string {
   if (/\b(403|429)\b/.test(raw) || /forbidden|rate.?limit|too many requests/i.test(raw)) {
     return "The network is rate-limiting requests. Add a custom RPC in Settings and try again.";
   }
-  if (/insufficient|0x1\b|debit an account/i.test(raw)) {
+  if (/insufficient|0x1\b|debit an account|may not be used to pay/i.test(raw)) {
     return "Insufficient balance for this transaction, including network fees.";
   }
   if (/blockhash|expired|node is behind/i.test(raw)) {

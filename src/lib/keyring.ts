@@ -1,5 +1,5 @@
 // Key derivation. Phantom-compatible: BIP39 seed -> SLIP-0010 ed25519 at
-// m/44'/501'/index'/0' -> Keypair.fromSeed. Imported accounts hold a raw
+// m/44'/501'/index'/0' -> ed25519 pair. Imported accounts hold a raw
 // base58 64-byte secret key instead.
 
 import { generateMnemonic, mnemonicToSeedSync, validateMnemonic } from "@scure/bip39";
@@ -15,8 +15,33 @@ import { wordlist as simplifiedChinese } from "@scure/bip39/wordlists/simplified
 import { wordlist as traditionalChinese } from "@scure/bip39/wordlists/traditional-chinese.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha512 } from "@noble/hashes/sha2.js";
-import { Keypair } from "@solana/web3.js";
+import { PublicKey } from "@solana/web3.js";
 import bs58 from "bs58";
+import nacl from "tweetnacl";
+
+/**
+ * Our own pair instead of the library's: that one needs Ed25519 inside the
+ * browser's WebCrypto, which older supported Chrome versions don't have.
+ */
+export interface Keypair {
+  publicKey: PublicKey;
+  /** 32-byte seed followed by the 32-byte public key */
+  secretKey: Uint8Array;
+}
+
+export function keypairFromSeed(seed: Uint8Array): Keypair {
+  const { publicKey, secretKey } = nacl.sign.keyPair.fromSeed(Uint8Array.from(seed));
+  return { publicKey: new PublicKey(publicKey), secretKey };
+}
+
+/** Refuses a key whose public half does not belong to its secret half. */
+function keypairFromSecretKey(bytes: Uint8Array): Keypair {
+  const kp = keypairFromSeed(bytes.slice(0, 32));
+  if (!kp.secretKey.every((b, i) => b === bytes[i])) throw new Error("This secret key is damaged: its two halves don't match");
+  return kp;
+}
+
+export const randomKeypair = (): Keypair => keypairFromSeed(nacl.randomBytes(32));
 
 // Every official BIP39 language. A phrase created in any of these must import —
 // the seed derivation (mnemonicToSeedSync) is wordlist-independent; the wordlist
@@ -102,12 +127,12 @@ export function seedFor(mnemonic: string): Uint8Array {
 export function deriveFromSeed(seed: Uint8Array, scheme: SchemeId, accountIndex: number): Keypair {
   if (scheme === "bip44-root") {
     // Some legacy wallets use the first 32 bytes of the BIP39 seed directly.
-    return Keypair.fromSeed(seed.slice(0, 32));
+    return keypairFromSeed(seed.slice(0, 32));
   }
   const segments = scheme === "bip44" ? [44, 501, accountIndex] : [44, 501, accountIndex, 0];
   let node = slip10Master(seed);
   for (const idx of segments) node = slip10Child(node, idx);
-  return Keypair.fromSeed(node.key);
+  return keypairFromSeed(node.key);
 }
 
 /** Standard Phantom-compatible derivation (m/44'/501'/accountIndex'/0'). */
@@ -124,8 +149,8 @@ export function keypairFromSecretInput(input: string): Keypair {
   } else {
     bytes = bs58.decode(trimmed);
   }
-  if (bytes.length === 64) return Keypair.fromSecretKey(bytes);
-  if (bytes.length === 32) return Keypair.fromSeed(bytes);
+  if (bytes.length === 64) return keypairFromSecretKey(bytes);
+  if (bytes.length === 32) return keypairFromSeed(bytes);
   throw new Error(`Expected a 64-byte secret key, got ${bytes.length} bytes`);
 }
 
