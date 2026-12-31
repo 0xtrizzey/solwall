@@ -225,3 +225,16 @@ export function Logo({ size = 28, bare }: P & { bare?: boolean }) {
     </svg>
   );
 }
+export const IconPuzzle = icon(
+  <path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" />,
+);
+
+/** A padlock that snaps shut once the password is good enough. The text below says the same. */
+export function LockState({ closed }: { closed: boolean }) {
+  return (
+    <svg className={`lock-state ${closed ? "closed" : ""}`} width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+      <rect width="18" height="11" x="3" y="11" rx="2" />
+    </svg>
+  );
+}

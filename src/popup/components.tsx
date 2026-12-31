@@ -266,7 +266,7 @@ export function Group({ title, children }: { title?: string; children: ReactNode
   );
 }
 
-export function SubHeader({ title, onBack }: { title: string; onBack?: () => void }) {
+export function SubHeader({ title, step, onBack }: { title: string; step?: [number, number]; onBack?: () => void }) {
   return (
     <header className="sub-header">
       {onBack && (
@@ -275,7 +275,13 @@ export function SubHeader({ title, onBack }: { title: string; onBack?: () => voi
         </button>
       )}
       <h1>{title}</h1>
-      <span aria-hidden />
+      {step ? (
+        <span className="step" aria-label={`Step ${step[0]} of ${step[1]}`} role="note">
+          {step[0]}/{step[1]}
+        </span>
+      ) : (
+        <span aria-hidden />
+      )}
     </header>
   );
 }
