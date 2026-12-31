@@ -1,6 +1,6 @@
 # Security review, December 2026
 
-Internal review of version 1.0. It is not an independent audit. It covers the source code, the dependencies, the reports GitHub had raised, and the built extension running in Brave. Dependency data was checked on 2026-12-30.
+Internal review of version 1.0. It is not an independent audit. It covers the source code, the dependencies, the reports GitHub had raised, and the built extension running in Brave. Dependency data was checked on 2026-12-31.
 
 Descriptions are kept general because 1.0 is still installed in places. **If you use 1.0, update.**
 
@@ -39,5 +39,4 @@ Descriptions are kept general because 1.0 is still installed in places. **If you
 
 - No outside audit.
 - Chrome itself was not tested, only Brave, which uses the same engine.
-- The release workflow runs for the first time with the next version tag.
 - No hardware wallet support, so keys are always in the browser while unlocked.

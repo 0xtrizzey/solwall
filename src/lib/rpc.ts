@@ -82,7 +82,7 @@ export interface TokenHolding {
 }
 
 export async function fetchSolBalance(conn: Connection, owner: string): Promise<number> {
-  return conn.getBalance(new PublicKey(owner));
+  return Number(await conn.getBalance(new PublicKey(owner)));
 }
 
 /**
@@ -92,7 +92,7 @@ export async function fetchSolBalance(conn: Connection, owner: string): Promise<
 export async function fetchKnownHoldings(conn: Connection, owner: string): Promise<TokenHolding[]> {
   const ownerPk = new PublicKey(owner);
   const known = Object.values(KNOWN_TOKENS);
-  const atas = known.map((t) => getAssociatedTokenAddress(new PublicKey(t.mint), ownerPk, TOKEN_PROGRAM_ID));
+  const atas = await Promise.all(known.map((t) => getAssociatedTokenAddress(new PublicKey(t.mint), ownerPk, TOKEN_PROGRAM_ID)));
   const infos = await readAccounts(conn, atas);
   return infos.flatMap((info, i) => {
     if (!info?.owner.equals(TOKEN_PROGRAM_ID) || info.data.length !== 165) return [];
@@ -200,7 +200,7 @@ export async function fetchActivity(conn: Connection, owner: string, limit = 15)
   return sigs.map((sig, i) => {
     const base: ActivityItem = {
       signature: sig.signature,
-      time: sig.blockTime ?? null,
+      time: sig.blockTime == null ? null : Number(sig.blockTime),
       err: sig.err != null,
       kind: "unknown",
       label: "Transaction",
@@ -212,7 +212,7 @@ export async function fetchActivity(conn: Connection, owner: string, limit = 15)
       base.label = "Transaction";
       return base;
     }
-    base.fee = (tx.meta.fee ?? 0) / 1e9;
+    base.fee = Number(tx.meta.fee ?? 0) / 1e9;
     try {
       return classify(tx, owner, base);
     } catch {
@@ -225,6 +225,8 @@ function classify(tx: ParsedTransactionWithMeta, owner: string, base: ActivityIt
   const keys = tx.transaction.message.accountKeys;
   const idx = keys.findIndex((k) => k.pubkey.toBase58() === owner);
   const meta = tx.meta!;
+  // Whole lamports are subtracted before converting, so nothing gets rounded away.
+  const solDiff = (i: number) => Number(BigInt(meta.postBalances[i]) - BigInt(meta.preBalances[i])) / 1e9;
   // Spam is what strangers send. Whatever this account signed is its own doing.
   const signedByOwner = idx >= 0 && keys[idx].signer;
 
@@ -274,8 +276,8 @@ function classify(tx: ParsedTransactionWithMeta, owner: string, base: ActivityIt
 
   // SOL delta (net of fee if we were the fee payer).
   if (idx >= 0) {
-    let diff = (meta.postBalances[idx] - meta.preBalances[idx]) / 1e9;
-    if (idx === 0) diff += (meta.fee ?? 0) / 1e9; // ignore pure fee spend for classification
+    let diff = solDiff(idx);
+    if (idx === 0) diff += base.fee ?? 0; // ignore pure fee spend for classification
     if (Math.abs(diff) > 1e-9) {
       const sign = diff > 0 ? "+" : "−";
       const label = diff > 0 ? "Received" : "Sent";
@@ -293,8 +295,8 @@ function classify(tx: ParsedTransactionWithMeta, owner: string, base: ActivityIt
         // Fallback to balance differences
         for (let i = 0; i < meta.postBalances.length; i++) {
           if (i === idx) continue;
-          let cDiff = (meta.postBalances[i] - meta.preBalances[i]) / 1e9;
-          if (i === 0) cDiff += (meta.fee ?? 0) / 1e9;
+          let cDiff = solDiff(i);
+          if (i === 0) cDiff += base.fee ?? 0;
           if ((diff < 0 && cDiff > 0) || (diff > 0 && cDiff < 0)) {
             let address = keys[i]?.pubkey?.toBase58();
             if (!address && meta.loadedAddresses) {
@@ -369,7 +371,7 @@ export async function buildTokenTransfer(
   const toPk = new PublicKey(to);
   const mintPk = new PublicKey(holding.mint);
   const program = new PublicKey(holding.tokenProgram);
-  const destAta = getAssociatedTokenAddress(mintPk, toPk, program);
+  const destAta = await getAssociatedTokenAddress(mintPk, toPk, program);
 
   const tx = new Transaction()
     .add(createAtaIdempotentInstruction(fromPk, destAta, toPk, mintPk, program))
@@ -383,17 +385,17 @@ export async function buildTokenTransfer(
 /** Lamports for opening the recipient's token account, 0n if it exists, null if unknown. */
 export async function newTokenAccountCost(conn: Connection, to: string, holding: TokenHolding): Promise<bigint | null> {
   try {
-    const ata = getAssociatedTokenAddress(new PublicKey(holding.mint), new PublicKey(to), new PublicKey(holding.tokenProgram));
+    const ata = await getAssociatedTokenAddress(new PublicKey(holding.mint), new PublicKey(to), new PublicKey(holding.tokenProgram));
     return (await conn.getAccountInfo(ata, "confirmed")) ? 0n : 2_039_280n;
   } catch {
     return null;
   }
 }
 
-export async function estimateFee(conn: Connection, tx: Transaction): Promise<number | null> {
+export async function estimateFee(conn: Connection, tx: Transaction): Promise<bigint | null> {
   try {
     const fee = await conn.getFeeForMessage(tx.compileMessage(), "confirmed");
-    return fee.value;
+    return fee.value == null ? null : BigInt(fee.value);
   } catch {
     return null;
   }

@@ -1,6 +1,7 @@
 // Balances on servers that refuse to list token accounts, and network detection.
 import { suite } from "./helpers";
-import { Keypair, PublicKey } from "@solana/web3.js";
+import { randomKeypair } from "../src/lib/keyring";
+import { PublicKey } from "@solana/web3.js";
 import { fetchPrices } from "../src/lib/prices";
 import { fetchActivity, fetchKnownHoldings, fetchTokenHoldings, isMainnet, waitForSignature } from "../src/lib/rpc";
 import { readAccounts } from "../src/lib/accounts";
@@ -8,9 +9,9 @@ import { getAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "../src/lib/spl";
 import { KNOWN_TOKENS, WSOL_MINT } from "../src/lib/tokens";
 
 const t = suite("BALANCES");
-const me = Keypair.generate().publicKey;
+const me = randomKeypair().publicKey;
 const USDC = new PublicKey("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
-const ata = getAssociatedTokenAddress(USDC, me, TOKEN_PROGRAM_ID).toBase58();
+let ata = "";
 const data = new Uint8Array(165);
 new DataView(data.buffer).setBigUint64(64, 842_150_000n, true);
 const limited = (owner = TOKEN_PROGRAM_ID) =>
@@ -22,12 +23,13 @@ const limited = (owner = TOKEN_PROGRAM_ID) =>
   }) as any;
 
 (async () => {
+  ata = (await getAssociatedTokenAddress(USDC, me, TOKEN_PROGRAM_ID)).toBase58();
   const r = await fetchTokenHoldings(limited(), me.toBase58());
   t.check(!r.complete && r.holdings.length === 1, "a refusing server still yields the well-known tokens, marked incomplete");
   t.check(r.holdings[0].symbol === "USDC" && r.holdings[0].rawAmount === "842150000" && r.holdings[0].ata === ata, "amount and account are right");
   t.check((await fetchKnownHoldings(limited(me), me.toBase58())).length === 0, "an account of another program is not counted");
 
-  const many = Array.from({ length: 23 }, () => Keypair.generate().publicKey);
+  const many = Array.from({ length: 23 }, () => randomKeypair().publicKey);
   const small = {
     getMultipleAccountsInfo: async (ks: PublicKey[]) => {
       if (ks.length > 10) throw new Error("A maximum of 10 accounts is allowed");
@@ -65,7 +67,7 @@ const limited = (owner = TOKEN_PROGRAM_ID) =>
   t.check(items.length === 2 && items[0].fee === 0 && items[1].fee === 0.000005, "one unreadable transaction doesn't blank the rest of the history");
 
   // Tokens you bought are yours, the same tokens from a stranger are spam.
-  const strange = Keypair.generate().publicKey.toBase58();
+  const strange = randomKeypair().publicKey.toBase58();
   const incoming = (signer: boolean, token: boolean) =>
     ({
       getSignaturesForAddress: async () => [{ signature: "s", blockTime: 1, err: null }],

@@ -1,8 +1,8 @@
 // SOLWALL build — esbuild, four extension bundles + optional dev harness.
 //   popup.js/.css  – React UI (chrome popup + approval windows)
 //   background.js  – MV3 service worker
-//   content.js     – content-script bridge (no Buffer, tiny)
-//   inpage.js      – injected provider (no Buffer, tiny)
+//   content.js     – content-script bridge (tiny)
+//   inpage.js      – injected provider (tiny)
 //   node build.mjs --dev  writes the browser preview to dist-dev/ instead
 
 import { build } from "esbuild";
@@ -33,13 +33,12 @@ const common = {
   assetNames: "assets/[name]-[hash]",
 };
 
-// Heavy bundles (web3.js needs the Buffer global).
+// The wallet itself.
 await build({
   ...common,
   entryPoints: dev
     ? { dev: path.join(root, "src/dev/main.tsx") }
     : { popup: path.join(root, "src/popup/main.tsx"), background: path.join(root, "src/background/index.ts") },
-  inject: [path.join(root, "src/lib/buffer-shim.js")],
 });
 
 if (dev) {

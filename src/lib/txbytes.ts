@@ -1,26 +1,6 @@
 import { Message, Transaction, VersionedMessage, VersionedTransaction } from "@solana/web3.js";
-
-// Detect a versioned (v0) transaction from its SERIALIZED bytes.
-//
-// The version prefix (high bit 0x80) lives on the *message*, which comes AFTER
-// the signature array — so bytes[0] is the compact-u16 signature COUNT, not the
-// version. We must skip the signatures before testing the message's first byte.
-// (Using bytes[0] directly misclassifies every signed/placeholder-signed tx,
-// including Jupiter swap transactions, which are always v0.)
-export function isVersionedTransaction(bytes: Uint8Array): boolean {
-  if (bytes[0] === 0x81) return true; // v1 puts its message first
-  let offset = 0;
-  let count = 0;
-  let shift = 0;
-  let byte: number;
-  do {
-    byte = bytes[offset++];
-    count |= (byte & 0x7f) << shift;
-    shift += 7;
-  } while (byte & 0x80 && offset < 3);
-  const messageStart = offset + count * 64;
-  return messageStart < bytes.length && (bytes[messageStart] & 0x80) !== 0;
-}
+import nacl from "tweetnacl";
+import type { Keypair } from "./keyring";
 
 /**
  * Largest transaction accepted from a page (packet limit is 1232 bytes).
@@ -40,6 +20,30 @@ export function parseTransaction(bytes: Uint8Array): VersionedTransaction {
   }
   if (tx.version !== "legacy" && tx.version !== 0) throw new Error("Unsupported transaction version");
   return tx;
+}
+
+/**
+ * Add our signature to a transaction and change nothing else.
+ *
+ * The signature covers the message bytes exactly as they arrived, which are the
+ * bytes the preview read. Rebuilding the message first could sign something that
+ * differs from what was shown, so a message that doesn't survive a round trip
+ * is refused.
+ */
+export function signTransaction(kp: Keypair, bytes: Uint8Array): Uint8Array {
+  const { message, signatures } = parseTransaction(bytes);
+  // Fewer than 128 signatures fit into a packet, so their count is one byte.
+  const start = 1 + signatures.length * 64;
+  const wire = bytes.slice(start);
+  const read = message.serialize();
+  if (bytes[0] !== signatures.length || read.length !== wire.length || !read.every((b, i) => b === wire[i])) {
+    throw new Error("Invalid transaction");
+  }
+  const slot = message.staticAccountKeys.slice(0, message.header.numRequiredSignatures).findIndex((k) => k.equals(kp.publicKey));
+  if (slot < 0 || slot >= signatures.length) throw new Error("This transaction doesn't need a signature from this account");
+  const signed = bytes.slice();
+  signed.set(nacl.sign.detached(wire, kp.secretKey), 1 + slot * 64);
+  return signed;
 }
 
 /**

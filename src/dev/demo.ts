@@ -6,11 +6,11 @@
 //   &ask=connect|siws|message|swap|drain|broken   a request from a website
 // All keys are created on the spot and thrown away with the page.
 
-import { Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { handleMessage } from "../background/handlers";
 import { net } from "./net";
 import { b64FromBytes, bytesFromB64 } from "../lib/format";
-import { newMnemonic } from "../lib/keyring";
+import { newMnemonic, randomKeypair } from "../lib/keyring";
 import { getAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "../lib/spl";
 import { KNOWN_TOKENS, metadataPda, WSOL_MINT } from "../lib/tokens";
 import type { Snapshot } from "../lib/types";
@@ -30,7 +30,7 @@ interface Acc {
 const SYSTEM = SystemProgram.programId.toBase58();
 const TOKEN = TOKEN_PROGRAM_ID.toBase58();
 const NO_KEY = SYSTEM;
-const key = () => Keypair.generate().publicKey;
+const key = () => randomKeypair().publicKey;
 
 function tokenData(mint: string, owner: PublicKey, raw: bigint): Uint8Array {
   const d = new Uint8Array(165);
@@ -72,8 +72,9 @@ export async function startDemo(mode: string) {
   // ---- ledger ----
   const accounts = new Map<string, Acc>();
   const put = (k: PublicKey, a: Acc) => accounts.set(k.toBase58(), a);
-  const hold = (mint: string, decimals: number, raw: bigint, owner = me) => {
-    const ata = getAssociatedTokenAddress(new PublicKey(mint), owner, TOKEN_PROGRAM_ID);
+  const atas = new Map<string, PublicKey>();
+  const hold = async (mint: string, decimals: number, raw: bigint, owner = me) => {
+    const ata = await getAssociatedTokenAddress(new PublicKey(mint), owner, TOKEN_PROGRAM_ID);
     put(new PublicKey(mint), { lamports: 1e6, owner: TOKEN, data: mintData(decimals) });
     put(ata, { lamports: 2_039_280, owner: TOKEN, data: tokenData(mint, owner, raw), token: { mint, decimals, raw } });
     return ata;
@@ -82,15 +83,16 @@ export async function startDemo(mode: string) {
   const nft = key();
   if (mode !== "empty") {
     put(me, { lamports: 12_480_000_000, owner: SYSTEM, data: new Uint8Array() });
-    hold(mintOf("USDC"), 6, 842_150_000n);
-    hold(mintOf("JitoSOL"), 9, 3_200_000_000n);
-    hold(mintOf("JUP"), 6, 310_500_000n);
-    hold(mintOf("BONK"), 5, 184_220_000_000n);
-    hold(scam.toBase58(), 6, 25_000_000_000n);
-    put(metadataPda(scam), { lamports: 1e6, owner: SYSTEM, data: metadata("USD Coin", "USDC", "https://claim-usdc.example/x.json") });
-    hold(nft.toBase58(), 0, 1n);
-    put(metadataPda(nft), { lamports: 1e6, owner: SYSTEM, data: metadata("Harbor Lights #212", "HRBR", "https://media.example/212.json") });
+    await hold(mintOf("USDC"), 6, 842_150_000n);
+    await hold(mintOf("JitoSOL"), 9, 3_200_000_000n);
+    await hold(mintOf("JUP"), 6, 310_500_000n);
+    await hold(mintOf("BONK"), 5, 184_220_000_000n);
+    await hold(scam.toBase58(), 6, 25_000_000_000n);
+    put(await metadataPda(scam), { lamports: 1e6, owner: SYSTEM, data: metadata("USD Coin", "USDC", "https://claim-usdc.example/x.json") });
+    await hold(nft.toBase58(), 0, 1n);
+    put(await metadataPda(nft), { lamports: 1e6, owner: SYSTEM, data: metadata("Harbor Lights #212", "HRBR", "https://media.example/212.json") });
   }
+  for (const { mint } of Object.values(KNOWN_TOKENS)) atas.set(mint, await getAssociatedTokenAddress(new PublicKey(mint), me, TOKEN_PROGRAM_ID));
   put(friend, { lamports: 4e8, owner: SYSTEM, data: new Uint8Array() });
 
   // ---- history ----
@@ -154,7 +156,7 @@ export async function startDemo(mode: string) {
       new DataView(a.data.buffer).setBigUint64(64, a.token.raw, true);
     };
     const move = (mint: string, d: bigint) =>
-      mint === WSOL_MINT ? lamports(me.toBase58(), Number(d)) : tokens(getAssociatedTokenAddress(new PublicKey(mint), me, TOKEN_PROGRAM_ID).toBase58(), d);
+      mint === WSOL_MINT ? lamports(me.toBase58(), Number(d)) : tokens(atas.get(mint)!.toBase58(), d);
     const keys = tx.message.staticAccountKeys;
     lamports(keys[0].toBase58(), -5000);
     for (const ix of tx.message.compiledInstructions) {
@@ -177,8 +179,8 @@ export async function startDemo(mode: string) {
     return after;
   };
   const swapTx = () => {
-    const outAta = getAssociatedTokenAddress(new PublicKey(demoSwap.outMint === WSOL_MINT ? mintOf("USDC") : demoSwap.outMint), me, TOKEN_PROGRAM_ID);
-    const inAta = getAssociatedTokenAddress(new PublicKey(demoSwap.inMint), me, TOKEN_PROGRAM_ID);
+    const outAta = atas.get(demoSwap.outMint === WSOL_MINT ? mintOf("USDC") : demoSwap.outMint)!;
+    const inAta = atas.get(demoSwap.inMint)!;
     return compile([
       new TransactionInstruction({
         programId: JUPITER,
@@ -192,7 +194,7 @@ export async function startDemo(mode: string) {
     ]);
   };
   const compile = (instructions: TransactionInstruction[]) =>
-    b64FromBytes(new VersionedTransaction(new TransactionMessage({ payerKey: me, recentBlockhash: key().toBase58(), instructions }).compileToV0Message()).serialize());
+    b64FromBytes(new VersionedTransaction(new TransactionMessage({ payerKey: me, recentBlockhash: key().toBase58() as string as never, instructions }).compileToV0Message()).serialize());
 
   // ---- network ----
   const raw = (a?: Acc) => (a ? { lamports: a.lamports, owner: a.owner, data: [b64FromBytes(a.data), "base64"], executable: false, rentEpoch: 0 } : null);

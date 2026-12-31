@@ -2,19 +2,18 @@
 // Layouts per the SPL Token + Associated Token Account program sources.
 
 import { PublicKey, TransactionInstruction, SystemProgram } from "@solana/web3.js";
-import { Buffer } from "buffer";
 
 export const TOKEN_PROGRAM_ID = new PublicKey("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
 export const TOKEN_2022_PROGRAM_ID = new PublicKey("TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb");
 export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");
 
-export function getAssociatedTokenAddress(
+export async function getAssociatedTokenAddress(
   mint: PublicKey,
   owner: PublicKey,
   tokenProgram: PublicKey = TOKEN_PROGRAM_ID,
-): PublicKey {
-  const [ata] = PublicKey.findProgramAddressSync(
-    [owner.toBuffer(), tokenProgram.toBuffer(), mint.toBuffer()],
+): Promise<PublicKey> {
+  const [ata] = await PublicKey.findProgramAddress(
+    [owner.toBytes(), tokenProgram.toBytes(), mint.toBytes()],
     ASSOCIATED_TOKEN_PROGRAM_ID,
   );
   return ata;
@@ -38,7 +37,7 @@ export function createAtaIdempotentInstruction(
       { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
       { pubkey: tokenProgram, isSigner: false, isWritable: false },
     ],
-    data: Buffer.from([1]),
+    data: new Uint8Array([1]),
   });
 }
 
@@ -52,10 +51,10 @@ export function transferCheckedInstruction(
   decimals: number,
   tokenProgram: PublicKey = TOKEN_PROGRAM_ID,
 ): TransactionInstruction {
-  const data = Buffer.alloc(10);
-  data.writeUInt8(12, 0);
-  new DataView(data.buffer, data.byteOffset, data.byteLength).setBigUint64(1, amount, true);
-  data.writeUInt8(decimals, 9);
+  const data = new Uint8Array(10);
+  data[0] = 12;
+  new DataView(data.buffer).setBigUint64(1, amount, true);
+  data[9] = decimals;
   return new TransactionInstruction({
     programId: tokenProgram,
     keys: [

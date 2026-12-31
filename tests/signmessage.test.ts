@@ -1,10 +1,11 @@
 // Proves the signMessage fix: dApp-compatible AND still replay-safe.
-import { Keypair, SystemProgram, Transaction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { SystemProgram, Transaction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import nacl from "tweetnacl";
+import { randomKeypair } from "../src/lib/keyring";
 import { looksLikeTransactionPayload } from "../src/lib/txbytes";
 
-const kp = Keypair.generate();
-const to = Keypair.generate();
+const kp = randomKeypair();
+const to = randomKeypair();
 const bh = "11111111111111111111111111111111";
 let pass = true;
 const check = (cond: boolean, label: string) => {
@@ -21,6 +22,7 @@ check(!looksLikeTransactionPayload(siws), "SIWS message passes the guard (not bl
 const sig = nacl.sign.detached(siws, kp.secretKey); // exactly what resolveApproval now does
 check(nacl.sign.detached.verify(siws, sig, kp.publicKey.toBytes()), "dApp verifies signature against raw message");
 
+(async () => {
 // 2) REPLAY SAFETY: the bare compiled message is the payload whose signature is
 //    directly usable as an on-chain transaction signature. Must be refused.
 const legacyTx = new Transaction().add(
@@ -28,9 +30,10 @@ const legacyTx = new Transaction().add(
 );
 legacyTx.recentBlockhash = bh;
 legacyTx.feePayer = kp.publicKey;
+const wireLegacy = new Uint8Array(await legacyTx.serialize({ requireAllSignatures: false, verifySignatures: false }));
 check(looksLikeTransactionPayload(legacyTx.compileMessage().serialize()), "BARE legacy message refused (drain vector)");
 check(
-  looksLikeTransactionPayload(new Uint8Array(legacyTx.serialize({ requireAllSignatures: false, verifySignatures: false }))),
+  looksLikeTransactionPayload(wireLegacy),
   "full legacy transaction refused",
 );
 const v0 = new TransactionMessage({
@@ -52,3 +55,4 @@ check(
 
 console.log(pass ? "\nSIGNMESSAGE: compatible + replay-safe" : "\n*** SIGNMESSAGE CHECK FAILED ***");
 process.exit(pass ? 0 : 1);
+})();
