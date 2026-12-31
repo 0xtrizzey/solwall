@@ -15,7 +15,9 @@ Direction set by Tristan on 2026-12-30: the level of Phantom and Jupiter, with S
 - **Type:** Inter with optical sizes, Latin files only. IBM Plex Mono for full addresses, phrases and messages.
 - **Colour:** ground #121110, card #1c1b19, raised #2b2926, text #f7f5f1, muted #a5a199, faint #918c84, gold #ffb938, up #58cf8b, down #ff7b6b
 - **Shape:** 10, 14 and 20 px. No shadows. One soft gold fade behind the balance.
-- **Motion:** sheets 180 ms, colour feedback 120 ms. Nothing on load.
+- **Motion:** sheets 180 ms, colour feedback 120 ms. Nothing on load, except the sun rising once on the welcome screen.
+- **Setup (2026-12-31):** the sun is the progress. It climbs with every step, every right word and a good password, and stands whole above the wall on the last screen. The padlock in the password field closes when the password is good enough. All drawn in code, no images. With reduced motion everything jumps to its end state.
+- **Hidden:** five quick clicks on the sun bring an eclipse, typing "gm" on the welcome screen lifts the sun, stars come out from 21 to 5 o'clock.
 - **Leaving out:** count-up balance, KPI tiles, charts, emoji, remote logos, uppercase labels
 - **Constraints:** CSP `default-src 'none'`, 375x600 popup, no request that reveals holdings
 

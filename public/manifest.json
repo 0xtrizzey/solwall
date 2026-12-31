@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SOLWALL — Solana Wallet",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Non-custodial Solana wallet. Multiple wallets and accounts, send, receive, swap, and connect to Solana apps. Keys never leave your device.",
   "minimum_chrome_version": "114",
   "icons": {

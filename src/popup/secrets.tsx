@@ -1,10 +1,10 @@
 // Recovery phrase and private key input/output, shared by setup and Accounts.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { isValidMnemonic, normalizeMnemonic, type SchemeId } from "../lib/keyring";
 import { assessPassword, MIN_PASSWORD_LENGTH } from "../lib/password";
 import { Btn, Field, Note } from "./components";
-import { IconCopy, IconEye } from "./icons";
+import { IconCopy, IconEye, LockState } from "./icons";
 import { useCopy } from "./store";
 
 export interface Secret {
@@ -19,10 +19,10 @@ export function Phrase({ mnemonic, onReveal }: { mnemonic: string; onReveal?: ()
   return (
     <>
       <div className="phrase">
-        <ol className="mono" aria-hidden={!shown}>
+        <ol className={`mono ${shown && onReveal ? "reveal" : ""}`} aria-hidden={!shown}>
           {/* Hidden words are not in the page at all, so nothing can be read through the cover. */}
           {mnemonic.split(" ").map((w, i) => (
-            <li key={i}>{shown ? w : "••••••"}</li>
+            <li key={i} style={{ animationDelay: `${i * 35}ms` }}>{shown ? w : "••••••"}</li>
           ))}
         </ol>
         {!shown && (
@@ -46,13 +46,15 @@ export function Phrase({ mnemonic, onReveal }: { mnemonic: string; onReveal?: ()
   );
 }
 
-export function ImportForm({ action, busy, onSubmit }: { action: string; busy?: boolean; onSubmit: (s: Secret) => void }) {
+export function ImportForm({ action, busy, onSubmit, onProgress }: { action: string; busy?: boolean; onSubmit: (s: Secret) => void; onProgress?: (filled: number) => void }) {
   const [text, setText] = useState("");
   const [scheme, setScheme] = useState("");
   const [error, setError] = useState<string | null>(null);
   const value = text.trim();
   const words = value ? value.split(/\s+/).length : 0;
   const isKey = words === 1 && (value.length >= 40 || value.startsWith("["));
+  const filled = isKey ? 1 : Math.min(1, words / (words > 12 ? 24 : 12));
+  useEffect(() => onProgress?.(filled), [filled]);
 
   return (
     <form
@@ -106,12 +108,25 @@ export function ImportForm({ action, busy, onSubmit }: { action: string; busy?: 
 }
 
 /** New password twice. `onSubmit` may throw; its message is shown at the fields. */
-export function NewPassword({ action, before, onSubmit }: { action: string; before?: React.ReactNode; onSubmit: (pw: string) => Promise<void> }) {
+export function NewPassword({
+  action,
+  before,
+  onSubmit,
+  onStrength,
+}: {
+  action: string;
+  before?: React.ReactNode;
+  onSubmit: (pw: string) => Promise<void>;
+  /** 0 to 1, full once the password is good and repeated */
+  onStrength?: (n: number) => void;
+}) {
   const [pw, setPw] = useState("");
   const [again, setAgain] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const a = assessPassword(pw);
+  const strength = !pw ? 0 : !a.ok ? 0.25 : pw === again ? 1 : 0.6;
+  useEffect(() => onStrength?.(strength), [strength]);
   return (
     <form
       onSubmit={async (e) => {
@@ -131,6 +146,7 @@ export function NewPassword({ action, before, onSubmit }: { action: string; befo
       {before}
       <Field
         label="New password"
+        trailing={<LockState closed={a.ok} />}
         type="password"
         autoComplete="new-password"
         value={pw}

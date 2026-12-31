@@ -1234,6 +1234,119 @@ html.window .gate .content {
   margin-bottom: auto;
 }
 
+/* Setup: the strip shows how far along you are */
+.dawn {
+  position: relative;
+  flex: none;
+  height: 104px;
+  overflow: hidden;
+}
+.dawn canvas {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 440px;
+  height: 104px;
+  margin-left: -220px;
+  image-rendering: pixelated;
+}
+.sub-header .step {
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+}
+.phrase .reveal li {
+  animation: word 220ms ease-out backwards;
+}
+@keyframes word {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.choices label.right svg {
+  margin-left: auto;
+  color: var(--up);
+  stroke-dasharray: 24;
+  animation: tick 260ms ease-out;
+}
+@keyframes tick {
+  from {
+    stroke-dashoffset: 24;
+  }
+}
+.choices label.right:has(:checked) {
+  border-color: var(--up);
+}
+.choices label.right input {
+  accent-color: var(--up);
+}
+.choices label.wrong:has(:checked) {
+  border-color: var(--down);
+  animation: nudge 240ms ease-in-out;
+}
+.choices label.wrong input {
+  accent-color: var(--down);
+}
+@keyframes nudge {
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
+}
+.lock-state {
+  margin-right: 14px;
+  color: var(--faint);
+  transition: color var(--fast);
+}
+.lock-state path {
+  transform: translateY(-3px) rotate(-14deg);
+  transform-origin: 17px 11px;
+  transition: transform 180ms ease-out;
+}
+.lock-state.closed {
+  color: var(--up);
+}
+.lock-state.closed path {
+  transform: none;
+}
+.ready-account {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--card);
+  transition: background-color var(--fast);
+}
+.ready-account:hover {
+  background: var(--hover);
+}
+.ready-account > span {
+  display: grid;
+  flex: 1;
+}
+.ready-account .mono,
+.ready-account > svg:last-child {
+  color: var(--muted);
+}
+.ready-next {
+  display: grid;
+  gap: 12px;
+  padding: 4px 14px;
+  color: var(--muted);
+  list-style: none;
+}
+.ready-next li {
+  display: flex;
+  gap: 12px;
+}
+.ready-next svg {
+  color: var(--gold);
+}
+
 /* ---- other screens ---- */
 
 .receive {
@@ -1287,7 +1400,7 @@ html.window .gate .content {
   width: 28px;
   color: var(--faint);
 }
-.phrase [aria-hidden="true"] {
+.phrase ol[aria-hidden="true"] {
   color: var(--raised);
 }
 .phrase .btn {
@@ -1456,9 +1569,8 @@ html.window .gate .content {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sheet[open],
-  .sk {
-    animation: none;
+  *:not(.spinner) {
+    animation: none !important;
   }
   * {
     transition: none !important;
