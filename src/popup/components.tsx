@@ -1,89 +1,105 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
-import { truncateAddress } from "../lib/format";
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from "react";
+import { formatChange } from "../lib/format";
+import { KNOWN_TOKENS } from "../lib/tokens";
+import type { Asset } from "./balances";
+import { IconBack, IconCheck, IconChevronD, IconClose, IconCopy, IconInfo, IconWarning } from "./icons";
 import { useCopy, useStore } from "./store";
-import { IconCheck, IconClose, IconCopy, IconWarning } from "./icons";
-
-// ---- buttons ----
+import jup from "./tokens/jup.svg";
+import msol from "./tokens/msol.svg";
+import pyth from "./tokens/pyth.svg";
+import ray from "./tokens/ray.svg";
+import sol from "./tokens/sol.svg";
+import usdc from "./tokens/usdc.svg";
+import usdt from "./tokens/usdt.svg";
 
 interface BtnProps extends ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: "primary" | "ghost" | "outline" | "danger";
-  size?: "md" | "lg" | "sm";
+  variant?: "primary" | "plain" | "danger";
+  small?: boolean;
   loading?: boolean;
 }
 
-export function Btn({ variant = "primary", size = "md", loading, className = "", children, disabled, ...rest }: BtnProps) {
+export function Btn({ variant = "primary", small, loading, children, disabled, ...rest }: BtnProps) {
   return (
-    <button className={`btn btn-${variant} btn-${size} ${className}`} disabled={disabled || loading} {...rest}>
-      {loading ? <span className="spinner" aria-hidden /> : children}
+    <button type="button" className={`btn btn-${variant} ${small ? "btn-small" : ""}`} disabled={disabled || loading} aria-busy={loading} {...rest}>
+      {loading && <span className="spinner" aria-hidden />}
+      {children}
     </button>
   );
 }
 
-// ---- inputs ----
-
 interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
-  label?: string;
+  label: string;
   hint?: string;
   error?: string | null;
   trailing?: ReactNode;
+  mono?: boolean;
 }
 
-export function Field({ label, hint, error, trailing, className = "", id, ...rest }: FieldProps) {
-  const inputId = id ?? `f-${label?.replace(/\s+/g, "-").toLowerCase() ?? Math.random().toString(36).slice(2)}`;
+export function Field({ label, hint, error, trailing, mono, ...rest }: FieldProps) {
+  const id = useId();
   return (
-    <div className={`field ${error ? "field-error" : ""} ${className}`}>
-      {label && <label htmlFor={inputId}>{label}</label>}
-      <div className="field-box">
-        <input id={inputId} {...rest} />
-        {trailing && <div className="field-trailing">{trailing}</div>}
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      <div className={`field-box ${error ? "invalid" : ""} ${mono ? "mono" : ""}`}>
+        <input id={id} aria-invalid={!!error} aria-describedby={`${id}-msg`} spellCheck={false} autoComplete="off" {...rest} />
+        {trailing}
       </div>
-      {error ? <div className="field-msg error">{error}</div> : hint ? <div className="field-msg">{hint}</div> : null}
+      <p id={`${id}-msg`} className={`field-msg ${error ? "error" : ""}`} aria-live="polite">
+        {error ?? hint}
+      </p>
     </div>
   );
 }
 
-// ---- bottom sheet ----
-
-export function Sheet({
-  open,
-  onClose,
-  title,
-  children,
-}: {
-  open: boolean;
-  onClose: () => void;
-  title?: string;
-  children: ReactNode;
-}) {
-  if (!open) return null;
+/**
+ * Bottom sheet on the native <dialog>: focus stays inside, Escape closes, the
+ * page behind is inert. The browser does it, so no focus-trap code.
+ */
+export function Sheet({ onClose, title, children }: { onClose: () => void; title: string; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    d.showModal();
+    return () => d.close();
+  }, []);
   return (
-    <div className="sheet-backdrop" onClick={onClose} role="presentation">
-      <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <div className="sheet-grab" aria-hidden />
-        {title && (
-          <div className="sheet-head">
-            <h2>{title}</h2>
-            <button className="icon-btn" onClick={onClose} aria-label="Close">
-              <IconClose size={18} />
-            </button>
-          </div>
-        )}
+    <dialog
+      ref={ref}
+      className="sheet"
+      aria-label={title}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => e.target === ref.current && onClose()}
+    >
+      <div className="sheet-inner">
+        <header className="sheet-head">
+          <h2>{title}</h2>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
+            <IconClose />
+          </button>
+        </header>
         <div className="sheet-body">{children}</div>
       </div>
-    </div>
+    </dialog>
   );
 }
-
-// ---- toasts ----
 
 export function ToastHost() {
   const { toasts } = useStore();
+  const ref = useRef<HTMLDivElement>(null);
+  // An open dialog sits in the top layer; a popover opened later sits above it.
+  useEffect(() => {
+    const el = ref.current!;
+    if (el.matches(":popover-open")) el.hidePopover();
+    if (toasts.length) el.showPopover();
+  }, [toasts]);
   return (
-    <div className="toast-host" aria-live="polite">
+    <div ref={ref} popover="manual" className="toasts" role="status">
       {toasts.map((t) => (
-        <div key={t.id} className={`toast toast-${t.kind}`}>
-          {t.kind === "success" && <IconCheck size={15} />}
-          {t.kind === "error" && <IconWarning size={15} />}
+        <div key={t.id} className={`toast ${t.kind}`}>
+          {t.kind === "error" ? <IconWarning size={16} /> : <IconCheck size={16} />}
           {t.message}
         </div>
       ))}
@@ -91,210 +107,240 @@ export function ToastHost() {
   );
 }
 
-// ---- address chip ----
-
-export function AddressChip({ address, chars = 4 }: { address: string; chars?: number }) {
-  const copy = useCopy();
-  const [done, setDone] = useState(false);
+export function Note({ tone = "info", children }: { tone?: "info" | "warn" | "danger"; children: ReactNode }) {
   return (
-    <button
-      className="addr-chip"
-      onClick={() => {
-        void copy(address, "Address copied");
-        setDone(true);
-        setTimeout(() => setDone(false), 1200);
-      }}
-      title={address}
-    >
-      <Identicon address={address} size={14} />
-      <span className="mono">{truncateAddress(address, chars)}</span>
-      {done ? <IconCheck size={13} /> : <IconCopy size={13} />}
+    <div className={`note ${tone}`} role={tone === "danger" ? "alert" : undefined}>
+      {tone === "info" ? <IconInfo size={16} /> : <IconWarning size={16} />}
+      <div>{children}</div>
+    </div>
+  );
+}
+
+/** The whole address in groups of four, so two addresses can really be compared. */
+export function FullAddress({ address }: { address: string }) {
+  const copy = useCopy();
+  const groups = address.match(/.{1,4}/g) ?? [];
+  return (
+    <button type="button" className="full-address mono" onClick={() => void copy(address, "Address copied")} aria-label={`Copy address ${address}`}>
+      <span>
+        {groups.map((g, i) => (
+          <span key={i} className={i === 0 || i === groups.length - 1 ? "end" : ""}>
+            {g}
+          </span>
+        ))}
+      </span>
+      <IconCopy size={16} />
     </button>
   );
 }
 
-// ---- identicon ----
+const LOGOS: Record<string, string> = { SOL: sol, wSOL: sol, USDC: usdc, USDT: usdt, mSOL: msol, JUP: jup, RAY: ray, PYTH: pyth };
 
-export function Identicon({ address, size = 20 }: { address: string; size?: number }) {
-  let hash = 5381;
-  for (let i = 0; i < address.length; i++) {
-    hash = (hash * 33) ^ address.charCodeAt(i);
-  }
-  hash >>>= 0;
-
-  const colors = Array.from({ length: 9 }).map((_, i) => {
-    const bits = (hash >>> (i * 3)) & 0b111;
-    const hue = bits * 45; 
-    return `hsl(${hue} 70% 60%)`;
-  });
-
+/** Logos ship with the wallet: loading one would tell its host which tokens you hold.
+ *  They are looked up by mint, so a stranger's token can't borrow one. */
+export function Coin({ asset, size = 40 }: { asset: Pick<Asset, "symbol" | "mint"> & { isNative?: boolean }; size?: number }) {
+  const known = KNOWN_TOKENS[asset.mint];
+  const logo = known && LOGOS[known.symbol];
+  if (logo) return <img className="coin" src={logo} width={size} height={size} alt="" />;
   return (
-    <div
-      className="identicon"
-      style={{
-        display: "grid",
-        gridTemplateColumns: "repeat(3, 1fr)",
-        width: size,
-        height: size,
-        borderRadius: size * 0.15,
-        overflow: "hidden",
-        flexShrink: 0,
-      }}
-      aria-hidden
-    >
-      {colors.map((c, i) => (
-        <div key={i} style={{ backgroundColor: c }} />
-      ))}
+    <span className={`coin ${known ? `coin-${known.symbol.toLowerCase()}` : ""}`} style={{ width: size, height: size, fontSize: size * 0.4 }} aria-hidden>
+      {known ? known.symbol[0].toUpperCase() : "?"}
+    </span>
+  );
+}
+
+const SKIES = [
+  ["#3a2350", "#ff9a5a"],
+  ["#17355e", "#ffd07a"],
+  ["#0f4a4a", "#ffe6a8"],
+  ["#5a2036", "#ffb45e"],
+  ["#24452a", "#f5e08a"],
+  ["#2b2f6b", "#ff8f8f"],
+  ["#5b3a17", "#ffe0b0"],
+  ["#1f4f73", "#ffffff"],
+];
+
+/** A small sunrise per account, to tell your own accounts apart at a glance.
+ *  Shown for own accounts only: it proves nothing about somebody else's address. */
+export function Avatar({ pubkey, size = 40 }: { pubkey: string; size?: number }) {
+  let h = 7;
+  for (const c of pubkey) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const [sky, sun] = SKIES[h % SKIES.length];
+  const x = 11 + ((h >>> 4) % 11);
+  const y = 13 + ((h >>> 9) % 6);
+  return (
+    <svg className="avatar" width={size} height={size} viewBox="0 0 32 32" aria-hidden>
+      <rect width="32" height="32" fill={sky} />
+      <circle cx={x} cy={y} r="7" fill={sun} />
+      <path d="M0 21h32v11H0z" fill="#000" opacity=".42" />
+      <path d={(h >>> 13) % 2 ? "M0 26.2h32M10 21v5M23 21v5M16 26.4V32" : "M0 26.2h32M16 21v5M8 26.4V32M25 26.4V32"} stroke={sky} strokeWidth="1.2" />
+    </svg>
+  );
+}
+
+/** Money with the cents set back, so the part that matters reads first. */
+export function Money({ children }: { children: string }) {
+  const m = /^(.*\d)([.]\d+)(\D*)$/.exec(children);
+  return m ? (
+    <>
+      {m[1]}
+      <span className="cents">{m[2]}</span>
+      {m[3]}
+    </>
+  ) : (
+    <>{children}</>
+  );
+}
+
+export function Change({ percent }: { percent: number }) {
+  return <span className={percent >= 0.005 ? "up" : percent <= -0.005 ? "down" : ""}>{formatChange(percent)}</span>;
+}
+
+/** Amount and token in one card, the same on Send and Swap. */
+export function AmountCard({
+  label,
+  asset,
+  onAsset,
+  children,
+  below,
+  balance,
+  onMax,
+  error,
+}: {
+  label: string;
+  asset?: Pick<Asset, "symbol" | "mint"> & { isNative?: boolean };
+  onAsset: () => void;
+  children: (id: string) => ReactNode;
+  below?: ReactNode;
+  balance?: ReactNode;
+  onMax?: () => void;
+  error?: string | null;
+}) {
+  const id = useId();
+  return (
+    <div className={`amount-card ${error ? "invalid" : ""}`}>
+      <label htmlFor={id}>{label}</label>
+      <div className="amount-line">
+        {children(id)}
+        {asset && <AssetSelect asset={asset} onClick={onAsset} />}
+      </div>
+      <div className="amount-foot">
+        <span className={error ? "error" : ""} aria-live="polite">
+          {error ?? below}
+        </span>
+        <span className="amount-balance">
+          {balance}
+          {onMax && (
+            <button type="button" className="chip" onClick={onMax}>
+              Max
+            </button>
+          )}
+        </span>
+      </div>
     </div>
   );
 }
 
-// ---- token icon with monogram fallback ----
+export function Unverified({ asset }: { asset: Asset }) {
+  if (asset.isNative || !asset.holding?.unverified) return null;
+  return asset.holding.imitates ? <span className="tag danger">Fake {asset.holding.imitates}</span> : <span className="tag">Unverified</span>;
+}
 
-const HUES = [36, 158, 210, 268, 330, 12, 96];
-
-export function TokenAvatar({ symbol, logoURI, size = 36 }: { symbol: string; logoURI?: string; size?: number }) {
-  const [failed, setFailed] = useState(false);
-  const hue = HUES[(symbol.charCodeAt(0) + (symbol.charCodeAt(1) || 0)) % HUES.length];
-  if (logoURI && !failed) {
-    return (
-      <img
-        className="token-avatar"
-        src={logoURI}
-        width={size}
-        height={size}
-        alt=""
-        loading="lazy"
-        onError={() => setFailed(true)}
-      />
-    );
-  }
+export function AssetSelect({ asset, onClick }: { asset: Pick<Asset, "symbol" | "mint"> & { isNative?: boolean }; onClick: () => void }) {
   return (
-    <div
-      className="token-avatar token-avatar-mono"
-      style={{
-        width: size,
-        height: size,
-        background: `linear-gradient(135deg, hsl(${hue} 28% 26%), hsl(${hue} 32% 16%))`,
-        color: `hsl(${hue} 65% 72%)`,
-        fontSize: size * 0.34,
-      }}
-      aria-hidden
-    >
-      {symbol.slice(0, 2).toUpperCase()}
+    <button type="button" className="asset-select" onClick={onClick} aria-label={`${asset.symbol}, change`}>
+      <Coin asset={asset} size={24} />
+      {asset.symbol}
+      <IconChevronD size={16} />
+    </button>
+  );
+}
+
+/** Rows that belong together on one card. */
+export function Group({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <section className="group">
+      {title && <h2>{title}</h2>}
+      <div className="card">{children}</div>
+    </section>
+  );
+}
+
+export function SubHeader({ title, onBack }: { title: string; onBack?: () => void }) {
+  return (
+    <header className="sub-header">
+      {onBack && (
+        <button type="button" className="icon-btn" onClick={onBack} aria-label="Back">
+          <IconBack />
+        </button>
+      )}
+      <h1>{title}</h1>
+      <span aria-hidden />
+    </header>
+  );
+}
+
+export function KV({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="kv">
+      <dt>{label}</dt>
+      <dd>{children}</dd>
     </div>
   );
 }
 
-// ---- skeletons / empty / error ----
-
-export function SkeletonRows({ count = 3 }: { count?: number }) {
+export function Check({ checked, onChange, children }: { checked: boolean; onChange: (v: boolean) => void; children: ReactNode }) {
   return (
-    <div className="skeleton-rows">
-      {Array.from({ length: count }).map((_, i) => (
-        <div key={i} className="skeleton-row">
-          <div className="sk sk-circle" />
-          <div className="sk-lines">
-            <div className="sk sk-line" style={{ width: "42%" }} />
-            <div className="sk sk-line" style={{ width: "26%" }} />
-          </div>
-          <div className="sk sk-line" style={{ width: 56 }} />
+    <label className="check">
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>{children}</span>
+    </label>
+  );
+}
+
+export function SkeletonRows({ count = 4 }: { count?: number }) {
+  return (
+    <div className="tokens" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: count }, (_, i) => (
+        <div key={i} className="row token">
+          <span className="sk sk-coin" />
+          <span className="row-mid">
+            <span className="sk sk-line" />
+            <span className="sk sk-line short" />
+          </span>
         </div>
       ))}
     </div>
   );
 }
 
-export function EmptyState({ icon, title, body, action }: { icon: ReactNode; title: string; body?: string; action?: ReactNode }) {
+export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="empty-state">
-      <div className="empty-icon">{icon}</div>
-      <h3>{title}</h3>
-      {body && <p>{body}</p>}
+    <div className="empty">
+      <h2>{title}</h2>
+      <p>{children}</p>
       {action}
     </div>
   );
 }
 
-export function ErrorState({ message, onRetry }: { message: string; onRetry?: () => void }) {
-  return (
-    <div className="empty-state">
-      <div className="empty-icon error">
-        <IconWarning size={22} />
-      </div>
-      <h3>Couldn't load</h3>
-      <p>{message}</p>
-      {onRetry && (
-        <Btn variant="outline" size="sm" onClick={onRetry}>
-          Retry
-        </Btn>
-      )}
-    </div>
-  );
-}
-
-// ---- count-up number ----
-
-export function useCountUp(target: number | null, duration = 550): number | null {
-  const [value, setValue] = useState<number | null>(target);
-  const prev = useRef<number | null>(null);
-  useEffect(() => {
-    if (target == null) {
-      setValue(null);
-      prev.current = null;
-      return;
+/** Runs an async action with a busy flag; errors become a toast. */
+export function useAction() {
+  const { refresh, toast } = useStore();
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<unknown>, done?: string): Promise<boolean> => {
+    setBusy(true);
+    try {
+      await fn();
+      await refresh();
+      if (done) toast(done, "success");
+      return true;
+    } catch (e) {
+      toast(e instanceof Error ? e.message : String(e), "error");
+      return false;
+    } finally {
+      setBusy(false);
     }
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const from = prev.current ?? 0;
-    prev.current = target;
-    if (reduced || from === target) {
-      setValue(target);
-      return;
-    }
-    const start = performance.now();
-    let raf = 0;
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      setValue(from + (target - from) * eased);
-      if (t < 1) raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [target, duration]);
-  return value;
-}
-
-// ---- misc ----
-
-export function Divider() {
-  return <div className="divider" />;
-}
-
-export function Row({
-  left,
-  title,
-  sub,
-  right,
-  onClick,
-  danger,
-}: {
-  left?: ReactNode;
-  title: ReactNode;
-  sub?: ReactNode;
-  right?: ReactNode;
-  onClick?: () => void;
-  danger?: boolean;
-}) {
-  const Comp = onClick ? "button" : "div";
-  return (
-    <Comp className={`list-row ${onClick ? "clickable" : ""} ${danger ? "danger" : ""}`} onClick={onClick}>
-      {left && <div className="row-left">{left}</div>}
-      <div className="row-mid">
-        <div className="row-title">{title}</div>
-        {sub && <div className="row-sub">{sub}</div>}
-      </div>
-      {right && <div className="row-right">{right}</div>}
-    </Comp>
-  );
+  };
+  return { busy, run };
 }

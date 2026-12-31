@@ -40,34 +40,25 @@ const session = makeStorage(
   },
 );
 
-export function installChromeShim(handle: (msg: unknown, sender: { origin?: string; trusted?: boolean }) => Promise<unknown>) {
+export function installChromeShim(handle: (msg: unknown) => Promise<unknown>, inMemory: boolean) {
+  let mem: Store = {};
   (globalThis as any).chrome = {
-    storage: { local, session },
+    storage: { local: inMemory ? makeStorage(() => mem, (s) => (mem = s)) : local, session },
     runtime: {
       id: "solwall-dev",
       lastError: undefined,
       getURL: (p: string) => p,
-      // Dev harness has no content scripts; all popup calls are first-party.
-      sendMessage: (msg: unknown) => handle(msg, { origin: location.origin, trusted: true }),
-      onMessage: { addListener() {} },
+      sendMessage: handle,
     },
-    alarms: {
-      create() {},
-      clear() {},
-      onAlarm: { addListener() {} },
-    },
-    tabs: {
-      query(_q: unknown, cb: (tabs: unknown[]) => void) {
-        cb([]);
-      },
-      sendMessage() {},
-    },
+    alarms: { create() {}, clear() {} },
+    tabs: { async sendMessage() {} },
     windows: {
-      create({ url }: { url: string }) {
-        const hash = url.split("#")[1];
-        if (hash) location.hash = hash;
+      async create({ url }: { url: string }) {
+        document.documentElement.classList.add("window");
+        location.hash = url.split("#")[1] ?? "";
+        return { id: 1 };
       },
+      async update() {},
     },
   };
-  console.info(`%cSOLWALL dev harness — storage key "${LS_KEY}", session in memory (reload = locked)`, "color:#f5b843");
 }

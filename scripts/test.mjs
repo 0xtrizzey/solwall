@@ -6,7 +6,7 @@
 // an ESM bundle dies on `Dynamic require of "buffer" is not supported`.
 
 import { build } from "esbuild";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readdirSync, rmSync, mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -34,15 +34,18 @@ await build({
   logLevel: "error",
 });
 
+// Each file is its own process with its own state, so they can run side by side.
+const run = (name) =>
+  new Promise((resolve) =>
+    execFile(process.execPath, ["--no-deprecation", path.join(outDir, `${name}.test.cjs`)], { maxBuffer: 1 << 26 }, (err, out, errOut) =>
+      resolve({ name, ok: !err, text: out + errOut }),
+    ),
+  );
+const results = await Promise.all(entries.map((f) => run(f.replace(/\.test\.ts$/, ""))));
 let failed = 0;
-for (const f of entries) {
-  const name = f.replace(/\.test\.ts$/, "");
-  console.log(`\n── ${name} ──`);
-  try {
-    execFileSync(process.execPath, [path.join(outDir, `${name}.test.cjs`)], { stdio: "inherit" });
-  } catch {
-    failed++;
-  }
+for (const r of results) {
+  console.log(`\n── ${r.name} ──\n${r.text.trimEnd()}`);
+  if (!r.ok) failed++;
 }
 
 rmSync(outDir, { recursive: true, force: true });

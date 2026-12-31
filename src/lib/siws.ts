@@ -15,6 +15,8 @@
 //   Resources:
 //   - <uri>
 
+import { breaksLine, hasUnsafeChars } from "./text";
+
 export interface SolanaSignInInput {
   domain?: string;
   address?: string;
@@ -42,36 +44,71 @@ export interface SignInChecks {
   warnings: string[];
 }
 
-/** Fields that occupy exactly one line — a newline in any of them would let a
- *  malicious dApp forge additional message fields (e.g. a statement containing
- *  "\nURI: https://evil.com"). Reject rather than sanitise: the dApp is
- *  misbehaving and a silently-rewritten message is worse than a refusal. */
-const SINGLE_LINE_FIELDS = [
-  "domain",
-  "address",
-  "statement",
-  "uri",
-  "version",
-  "chainId",
-  "nonce",
-  "issuedAt",
-  "expirationTime",
-  "notBefore",
-  "requestId",
-] as const;
+/** Longest value accepted per field. Every field occupies exactly one line. */
+const FIELD_LIMITS = {
+  domain: 255,
+  address: 44,
+  statement: 1000,
+  uri: 2048,
+  version: 16,
+  chainId: 64,
+  nonce: 256,
+  issuedAt: 64,
+  expirationTime: 64,
+  notBefore: 64,
+  requestId: 256,
+} as const;
+const MAX_RESOURCES = 20;
 
-export function assertNoFieldInjection(input: SolanaSignInInput): void {
-  for (const f of SINGLE_LINE_FIELDS) {
-    const v = input[f];
-    if (typeof v === "string" && /[\r\n]/.test(v)) {
-      throw new Error(`Refused: SIWS field "${f}" contains a line break, which could forge message fields.`);
+/**
+ * Validate the page's input and return a clean copy with known fields only.
+ *
+ * The page controls types as well as values: `statement: ["x\nURI: evil"]` is not
+ * a string, yet a template literal happily turns it into forged message lines.
+ * Reject rather than sanitise, because a silently rewritten message is worse
+ * than a refusal.
+ */
+export function parseSignInInput(raw: unknown): SolanaSignInInput {
+  if (raw == null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw)) throw new Error("Refused: sign-in input must be an object.");
+  const src = raw as Record<string, unknown>;
+  const out: SolanaSignInInput = {};
+  const line = (name: string, v: unknown, max: number): string => {
+    if (typeof v !== "string") throw new Error(`Refused: sign-in field "${name}" must be text.`);
+    if (v.length > max) throw new Error(`Refused: sign-in field "${name}" is too long.`);
+    if (name === "statement" ? breaksLine(v) : hasUnsafeChars(v)) {
+      throw new Error(`Refused: sign-in field "${name}" contains line breaks or hidden characters, which could forge message fields.`);
     }
+    return v;
+  };
+  for (const [f, max] of Object.entries(FIELD_LIMITS) as [keyof typeof FIELD_LIMITS, number][]) {
+    if (src[f] !== undefined && src[f] !== null) out[f] = line(f, src[f], max);
   }
-  for (const r of input.resources ?? []) {
-    if (typeof r === "string" && /[\r\n]/.test(r)) {
-      throw new Error('Refused: a SIWS "resources" entry contains a line break.');
+  if (src.resources !== undefined && src.resources !== null) {
+    if (!Array.isArray(src.resources) || src.resources.length > MAX_RESOURCES) {
+      throw new Error("Refused: sign-in resources must be a short list.");
     }
+    out.resources = Array.from(src.resources, (r) => line("resources", r, 2048));
   }
+  return out;
+}
+
+/**
+ * May a page on `originHost` ask for a sign-in to `claimed`?
+ *
+ * Exact host only. Accepting "any parent domain" would let evil.vercel.app sign
+ * in as vercel.app, and even as "app". A leading www. is the one tolerated
+ * difference, plus a missing port on localhost.
+ */
+export function domainAllowed(claimed: string, originHost: string): boolean {
+  const strip = (h: string) => h.toLowerCase().replace(/^www\./, "");
+  if (strip(claimed) === strip(originHost)) return true;
+  return /^(localhost|127\.0\.0\.1):\d+$/.test(originHost) && claimed === originHost.split(":")[0];
+}
+
+/** Domains claimed by a sign-in text ("<domain> wants you to sign in with your … account"). */
+export function signInDomainsIn(text: string): string[] {
+  return Array.from(text.matchAll(/(\S+)\s+wants\s+you\s+to\s+sign\s+in\s+with\s+your\s/gi), (m) => m[1].replace(/^[a-z][a-z0-9+.-]*:\/\//i, ""));
 }
 
 /** Build the exact message the user signs. `domain`/`address` are the values the
@@ -114,11 +151,7 @@ export function checkSignInInput(
   const warnings: string[] = [];
   const now = Date.now();
 
-  // Accept an exact match or a subdomain of the claimed domain (app.foo.com may
-  // legitimately sign in for foo.com); anything else is possible impersonation.
-  const claimed = input.domain?.toLowerCase();
-  const host = originHost.toLowerCase();
-  const domainMismatch = !!claimed && host !== claimed && !host.endsWith("." + claimed);
+  const domainMismatch = !!input.domain && !domainAllowed(input.domain, originHost);
   if (domainMismatch) {
     warnings.push(`This site is ${originHost} but asked you to sign in to "${input.domain}".`);
   }

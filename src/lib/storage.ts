@@ -31,3 +31,9 @@ export async function clearAll(): Promise<void> {
   await chrome.storage.local.clear();
   await chrome.storage.session.clear();
 }
+
+/** Content scripts can read chrome.storage.local by default. Take that away. */
+export async function restrictStorage(): Promise<void> {
+  await chrome.storage.local.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+  await chrome.storage.session.setAccessLevel({ accessLevel: "TRUSTED_CONTEXTS" });
+}

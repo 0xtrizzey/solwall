@@ -1,282 +1,213 @@
-import { useEffect, useRef, useState } from "react";
-import { formatAmount, truncateAddress, parseAmountToRaw, bytesFromB64 } from "../../lib/format";
-import { getQuote, getSwapTransaction, type SwapQuote } from "../../lib/jupiter";
-import { explorerTxUrl, makeConnection, waitForSignature } from "../../lib/rpc";
-import { analyzeTransaction, simulateTokenSpend } from "../../lib/txanalyze";
+import { useEffect, useState } from "react";
+import { bytesFromB64, formatAmount, formatRaw, parseAmount, rawToText } from "../../lib/format";
+import { getQuote, getSwapTransaction, impactAccepted, SLIPPAGE_BPS, type SwapQuote } from "../../lib/jupiter";
+import { makeConnection, waitForSignature } from "../../lib/rpc";
+import { analyzeTransactions, assertSwapMatches, SecurityError } from "../../lib/txanalyze";
 import { KNOWN_TOKENS, WSOL_MINT } from "../../lib/tokens";
+import { friendlyRpcError } from "../../lib/errors";
 import type { Snapshot } from "../../lib/types";
-import { friendlyRpcError, friendlyTxError } from "../../lib/errors";
-import { usePortfolio, type PortfolioRow } from "../balances";
-import { bg } from "../bg";
-import { Btn, Sheet, TokenAvatar } from "../components";
-import { IconCheck, IconChevronD, IconExternal, IconSwap, IconWarning } from "../icons";
-import { SolscanVerify, SubHeader } from "./Send";
-import { useCopy } from "../store";
+import { usePortfolio } from "../balances";
+import { AmountCard, Btn, Check, Coin, Empty, KV, Note, Sheet, SubHeader } from "../components";
+import { IconCheck, IconSwap } from "../icons";
+import { useFiat } from "./Home";
+import { Result, signAndSend, type Outcome } from "./Result";
 
-interface SwapSide {
-  mint: string;
-  symbol: string;
-  decimals: number;
-  logoURI?: string;
-}
-
-const POPULAR: SwapSide[] = [
-  { mint: WSOL_MINT, symbol: "SOL", decimals: 9, logoURI: KNOWN_TOKENS[WSOL_MINT].logoURI },
-  ...["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn"].map((m) => ({
-    mint: m,
-    symbol: KNOWN_TOKENS[m].symbol,
-    decimals: KNOWN_TOKENS[m].decimals,
-    logoURI: KNOWN_TOKENS[m].logoURI,
-  })),
+const TOKENS = [
+  { mint: WSOL_MINT, symbol: "SOL", name: "Solana", decimals: 9 },
+  ...Object.values(KNOWN_TOKENS).filter((t) => t.mint !== WSOL_MINT),
 ];
+const bySymbol = (s: string) => TOKENS.find((t) => t.symbol === s)!;
+/** Fees plus the deposit for a new token account. */
+const SOL_RESERVE = 10_000_000n;
+const REFRESH_MS = 15_000;
 
-type Phase = { id: "form" } | { id: "swapping" } | { id: "done"; signature: string; status: string } | { id: "failed"; error: string };
-
-export function Swap({ snap, nav }: { snap: Snapshot; nav: (r: string) => void }) {
-  const copy = useCopy();
-  const active = snap.pub.active!;
-  const { portfolio, reload } = usePortfolio(active.pubkey, snap.pub.network, snap.pub.customRpcUrl);
-  const [from, setFrom] = useState<SwapSide>(POPULAR[0]);
-  const [to, setTo] = useState<SwapSide>(POPULAR[1]);
+export function Swap({ snap, nav, query }: { snap: Snapshot; nav: (r: string) => void; query: URLSearchParams }) {
+  const me = snap.pub.active!.pubkey;
+  const { portfolio, reload } = usePortfolio(me, snap.pub.network, snap.pub.customRpcUrl);
+  const money = useFiat(snap.pub.fiat);
+  const [from, setFrom] = useState(() => TOKENS.find((t) => t.mint === query.get("from")) ?? TOKENS[0]);
+  const [to, setTo] = useState(() => (from.symbol === "USDC" ? TOKENS[0] : bySymbol("USDC")));
   const [amount, setAmount] = useState("");
   const [quote, setQuote] = useState<SwapQuote | null>(null);
-  const [quoteState, setQuoteState] = useState<"idle" | "loading" | "error">("idle");
-  const [quoteError, setQuoteError] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const [picker, setPicker] = useState<"from" | "to" | null>(null);
-  const [phase, setPhase] = useState<Phase>({ id: "form" });
-  const debounce = useRef<number | undefined>(undefined);
+  const [acceptedImpact, setAcceptedImpact] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<{ summary: string; outcome: Outcome } | null>(null);
 
-  const mainnet = snap.pub.network === "mainnet-beta";
-  const amountNum = parseFloat(amount);
-  const fromBalance = from.mint === WSOL_MINT
-    ? portfolio.rows.find((r) => r.isNative)?.amount ?? 0
-    : portfolio.rows.find((r) => r.mint === from.mint)?.amount ?? 0;
+  const { mainnet } = portfolio;
+  const raw = parseAmount(amount, from.decimals);
+  const have = (mint: string) => portfolio.assets.find((a) => (mint === WSOL_MINT ? a.isNative : a.mint === mint))?.raw ?? 0n;
+  const balance = have(from.mint);
+  const tooMuch = raw != null && raw > balance;
+  const lowOnSol = !tooMuch && raw != null && have(WSOL_MINT) < (from.mint === WSOL_MINT ? raw : 0n) + 5_000_000n;
 
+  // Fetch a quote after typing stops and keep it fresh. A result that arrives for
+  // an older input is dropped, so the price shown always belongs to this input.
   useEffect(() => {
-    window.clearTimeout(debounce.current);
     setQuote(null);
-    if (!mainnet || !isFinite(amountNum) || amountNum <= 0 || from.mint === to.mint) {
-      setQuoteState("idle");
-      return;
-    }
-    setQuoteState("loading");
-    debounce.current = window.setTimeout(async () => {
+    setError(null);
+    setAcceptedImpact(0);
+    if (!mainnet || busy || done || raw == null || raw === 0n || tooMuch) return;
+    let live = true;
+    let timer = 0;
+    const load = async () => {
       try {
-        const raw = parseAmountToRaw(amount, from.decimals).toString();
         const q = await getQuote(from.mint, to.mint, raw);
-        setQuote(q);
-        setQuoteState("idle");
+        if (live) {
+          setQuote(q);
+          setError(null);
+        }
       } catch (e) {
-        setQuoteError(friendlyRpcError(e));
-        setQuoteState("error");
+        if (live) {
+          setQuote(null);
+          setError(e instanceof TypeError ? friendlyRpcError(e) : "No price for this pair and amount right now. Try another amount.");
+        }
       }
-    }, 600);
-    return () => window.clearTimeout(debounce.current);
-  }, [amount, from, to, mainnet, amountNum]);
+      if (live) timer = window.setTimeout(load, REFRESH_MS);
+    };
+    timer = window.setTimeout(load, 450);
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [amount, from, to, mainnet, busy, tooMuch, !!done]);
 
-  const outAmount = quote ? Number(quote.outAmount) / 10 ** to.decimals : null;
-  const impact = quote ? parseFloat(quote.priceImpactPct) * 100 : 0;
+  const shown = (r: bigint) => {
+    const n = Number(r) / 10 ** to.decimals;
+    return formatAmount(n, n >= 1 ? 4 : 9);
+  };
+  const worth = (mint: string, r: bigint | null, decimals: number) => {
+    const price = portfolio.assets.find((a) => a.mint === mint && a.price)?.price?.usd;
+    return r && price != null ? money((Number(r) / 10 ** decimals) * price) : "";
+  };
+  const summary = quote ? `${formatRaw(quote.inRaw, from.decimals)} ${from.symbol} to about ${shown(quote.outRaw)} ${to.symbol}` : "";
 
-  const doSwap = async () => {
-    if (!quote) return;
-    setPhase({ id: "swapping" });
+  const swap = async (q: SwapQuote) => {
+    setBusy(true);
     try {
-      const txB64 = await getSwapTransaction(quote, active.pubkey);
       const conn = makeConnection(snap.pub.network, snap.pub.customRpcUrl);
-
-      // Zero-Trust Security Verification
-      const analysis = await analyzeTransaction(conn, [bytesFromB64(txB64)], active.pubkey);
-      if (analysis.status === "will-fail") {
-        throw new Error("API returned a transaction that will fail on-chain. Aborting to save fees.");
-      }
-      if (from.mint === WSOL_MINT) {
-        const expectedSpent = Number(quote.inAmount) / 10 ** 9;
-        // solDelta is negative for spending. Allow a small buffer (0.05 SOL) for network/ATA rent fees.
-        if (analysis.solDelta != null && analysis.solDelta < -(expectedSpent + 0.05)) {
-          throw new Error("SECURITY ALERT: API compromise detected. Transaction attempts to drain more SOL than quoted.");
-        }
-      } else {
-        // Input is an SPL token: verify the tx spends no more of it than quoted.
-        // A legitimate swap debits exactly quote.inAmount; allow 1% for rounding.
-        const spent = await simulateTokenSpend(conn, bytesFromB64(txB64), active.pubkey, from.mint);
-        if (spent != null) {
-          const quotedIn = BigInt(quote.inAmount);
-          if (spent > quotedIn + quotedIn / 100n) {
-            throw new Error(`SECURITY ALERT: API compromise detected. Transaction spends more ${from.symbol} than quoted.`);
-          }
-        }
-      }
-
-      const { signature } = await bg<{ signature: string }>({ type: "signAndSend", txB64 });
-      const status = await waitForSignature(conn, signature, 60_000);
-      if (status === "failed") setPhase({ id: "failed", error: "Swap failed on-chain (slippage or expired quote). Nothing was taken beyond fees." });
-      else {
-        reload();
-        setPhase({ id: "done", signature, status });
-      }
+      const txB64 = await getSwapTransaction(q, me);
+      const analysis = await analyzeTransactions(conn, [bytesFromB64(txB64)], me);
+      assertSwapMatches(analysis, { inMint: q.inputMint, outMint: q.outputMint, inRaw: q.inRaw, minOutRaw: q.minOutRaw });
+      const sent = await signAndSend(txB64);
+      if ("status" in sent) return setDone({ summary, outcome: sent });
+      const { signature } = sent;
+      setDone({ summary, outcome: { status: "pending", signature } });
+      setDone({ summary, outcome: { status: await waitForSignature(conn, signature, 60_000), signature } });
+      void reload();
     } catch (e) {
-      setPhase({ id: "failed", error: friendlyTxError(e) });
+      setDone({ summary, outcome: { status: "error", error: e instanceof SecurityError ? e.message : friendlyRpcError(e) } }); // nothing was signed yet
+    } finally {
+      setBusy(false);
     }
   };
 
-  if (phase.id === "done") {
-    return (
-      <div className="screen subscreen">
-        <div className="result">
-          <div className="result-badge success"><IconCheck size={26} /></div>
-          <h1>Swapped</h1>
-          <p>
-            {formatAmount(amountNum, 6)} {from.symbol} → {outAmount != null ? formatAmount(outAmount, 6) : "?"} {to.symbol}
-          </p>
-          <SolscanVerify signature={phase.signature} network={snap.pub.network} onCopy={copy} />
-          <Btn size="lg" onClick={() => nav("/")}>Done</Btn>
-        </div>
-      </div>
-    );
+  if (done) {
+    return <Result verb={["Swapping", "Swapped"]} summary={done.summary} outcome={done.outcome} network={snap.pub.network} onDone={() => nav("/")} onBack={() => setDone(null)} />;
   }
 
-  if (phase.id === "failed") {
-    return (
-      <div className="screen subscreen">
-        <div className="result">
-          <div className="result-badge error"><IconWarning size={26} /></div>
-          <h1>Swap failed</h1>
-          <p className="wrap-any">{phase.error}</p>
-          <Btn size="lg" variant="outline" onClick={() => setPhase({ id: "form" })}>Back</Btn>
-        </div>
-      </div>
-    );
-  }
+  const pick = (t: (typeof TOKENS)[number]) => {
+    const [a, b] = picker === "from" ? [t, to] : [from, t];
+    const flipped = a.mint === b.mint;
+    setFrom(flipped && picker === "to" ? to : a);
+    setTo(flipped && picker === "from" ? from : b);
+    if (picker === "from") setAmount("");
+    setPicker(null);
+  };
+  const impact = quote?.priceImpactPct ?? 0;
+  const accepted = impactAccepted(acceptedImpact, impact);
 
   return (
-    <div className="screen subscreen">
+    <div className="screen">
       <SubHeader title="Swap" onBack={() => nav("/")} />
       {!mainnet ? (
-        <div className="callout warn" style={{ margin: "16px 20px" }}>
-          <IconWarning size={16} /> Swaps route through Jupiter on mainnet only. Switch networks in Settings.
-        </div>
+        <Empty title="Swaps work on Mainnet only" action={<Btn variant="plain" onClick={() => nav("/settings?open=network")}>Change network</Btn>}>
+          {snap.pub.network === "custom" ? "Your own server runs another network or doesn't answer." : `You're connected to ${snap.pub.network}.`}
+        </Empty>
       ) : (
-        <div className="swap-form">
-          <div className="swap-box">
-            <div className="swap-box-head">
-              <span>You pay</span>
-              <button className="max-btn" onClick={() => setAmount(String(from.mint === WSOL_MINT ? Math.max(0, fromBalance - 0.01) : fromBalance))}>
-                Balance: {formatAmount(fromBalance, 4)}
+        <>
+          <div className="content">
+            <div className="swap-pair">
+              <AmountCard
+                label="You pay"
+                asset={from}
+                onAsset={() => setPicker("from")}
+                error={tooMuch ? `Not enough ${from.symbol}` : null}
+                below={worth(from.mint, raw, from.decimals)}
+                balance={`${formatRaw(balance, from.decimals)} ${from.symbol}`}
+                onMax={() => setAmount(rawToText(from.mint === WSOL_MINT ? (balance > SOL_RESERVE ? balance - SOL_RESERVE : 0n) : balance, from.decimals))}
+              >
+                {(id) => <input id={id} inputMode="decimal" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)} disabled={busy} autoFocus autoComplete="off" />}
+              </AmountCard>
+              <button
+                type="button"
+                className="swap-flip"
+                aria-label="Swap the two tokens"
+                disabled={busy}
+                onClick={() => {
+                  setFrom(to);
+                  setTo(from);
+                  setAmount("");
+                }}
+              >
+                <IconSwap size={18} />
               </button>
+              <AmountCard label="You receive about" asset={to} onAsset={() => setPicker("to")} below={worth(to.mint, quote?.outRaw ?? null, to.decimals)}>
+                {(id) => (
+                  <output id={id} className={quote ? "" : "blank"}>
+                    {quote ? shown(quote.outRaw) : "0"}
+                  </output>
+                )}
+              </AmountCard>
             </div>
-            <div className="swap-box-main">
-              <input
-                className="swap-amount mono"
-                type="number"
-                inputMode="decimal"
-                placeholder="0.0"
-                min="0"
-                step="any"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-              />
-              <button className="token-select compact" onClick={() => setPicker("from")}>
-                <TokenAvatar symbol={from.symbol} logoURI={from.logoURI} size={22} />
-                {from.symbol}
-                <IconChevronD size={14} />
-              </button>
-            </div>
+            {impact >= 3 && (
+              <>
+                <Note tone="danger">You'd lose about {impact.toFixed(1)}% to the price impact because there is little of this token for sale. Try a smaller amount.</Note>
+                <Check checked={accepted} onChange={(on) => setAcceptedImpact(on ? impact : 0)}>
+                  Swap at this price anyway
+                </Check>
+              </>
+            )}
+            {quote && (
+              <dl className="card">
+                <KV label="At least">
+                  {shown(quote.minOutRaw)} {to.symbol}
+                </KV>
+                <KV label="Price impact">
+                  <span className={impact >= 1 ? "error" : ""}>{impact < 0.01 ? "Under 0.01%" : `${impact.toFixed(2)}%`}</span>
+                </KV>
+                <KV label="Through">Jupiter{quote.routeLabels.length ? `, ${quote.routeLabels.slice(0, 2).join(", ")}` : ""}</KV>
+              </dl>
+            )}
+            {quote && <p className="field-msg">If the price moves more than {SLIPPAGE_BPS / 100}%, the swap is cancelled. Jupiter sees your address and the amount.</p>}
+            {lowOnSol && <Note tone="warn">Keep about 0.005 SOL in the account for network fees.</Note>}
+            {error && <Note tone="warn">{error}</Note>}
           </div>
-
-          <button
-            className="swap-flip"
-            aria-label="Flip direction"
-            onClick={() => {
-              setFrom(to);
-              setTo(from);
-              setQuote(null);
-            }}
-          >
-            <IconSwap size={16} />
-          </button>
-
-          <div className="swap-box">
-            <div className="swap-box-head">
-              <span>You receive</span>
-            </div>
-            <div className="swap-box-main">
-              <div className={`swap-amount mono ${outAmount == null ? "placeholder" : ""}`}>
-                {quoteState === "loading" ? "…" : outAmount != null ? formatAmount(outAmount, 6) : "0.0"}
-              </div>
-              <button className="token-select compact" onClick={() => setPicker("to")}>
-                <TokenAvatar symbol={to.symbol} logoURI={to.logoURI} size={22} />
-                {to.symbol}
-                <IconChevronD size={14} />
-              </button>
-            </div>
-          </div>
-
-          {quote && outAmount != null && (
-            <div className="review-rows quote-rows">
-              <div className="kv">
-                <span>Rate</span>
-                <span className="mono">1 {from.symbol} ≈ {formatAmount(outAmount / amountNum, 6)} {to.symbol}</span>
-              </div>
-              <div className="kv">
-                <span>Price impact</span>
-                <span className={`mono ${impact > 1 ? "text-danger" : ""}`}>{impact < 0.01 ? "<0.01" : impact.toFixed(2)}%</span>
-              </div>
-              <div className="kv">
-                <span>Route</span>
-                <span>{quote.routeLabels.slice(0, 2).join(" · ") || "Jupiter"}</span>
-              </div>
-              <div className="kv">
-                <span>Slippage</span>
-                <span className="mono">0.5%</span>
-              </div>
-            </div>
-          )}
-          {quoteState === "error" && <div className="callout warn"><IconWarning size={16} /> {quoteError}</div>}
-
-          <div className="step-actions">
-            <Btn
-              size="lg"
-              disabled={!quote || amountNum > fromBalance}
-              loading={quoteState === "loading"}
-              onClick={() => void doSwap()}
-            >
-              {amountNum > fromBalance ? `Not enough ${from.symbol}` : "Swap"}
+          <footer className="bar">
+            <Btn disabled={!quote || tooMuch || (impact >= 3 && !accepted)} loading={busy} onClick={() => quote && void swap(quote)}>
+              {busy ? "Checking and signing" : tooMuch ? `Not enough ${from.symbol}` : quote ? `Swap ${formatRaw(quote.inRaw, from.decimals)} ${from.symbol}` : raw && !error ? "Getting price" : "Swap"}
             </Btn>
-            <p className="fine-print center" style={{ marginTop: "12px", color: "var(--muted)", lineHeight: 1.4 }}>
-              Swaps are executed via Jupiter (3rd party). Use at your own risk. The developer is not liable for failed swaps or price impact.
-            </p>
-          </div>
-        </div>
+          </footer>
+        </>
       )}
-
-      <Sheet open={picker != null} onClose={() => setPicker(null)} title={picker === "from" ? "You pay" : "You receive"}>
-        <div className="picker-list">
-          {POPULAR.map((t) => (
-            <button
-              key={t.mint}
-              className="token-row"
-              onClick={() => {
-                if (picker === "from") {
-                  if (t.mint === to.mint) setTo(from);
-                  setFrom(t);
-                } else {
-                  if (t.mint === from.mint) setFrom(to);
-                  setTo(t);
-                }
-                setPicker(null);
-                setQuote(null);
-              }}
-            >
-              <TokenAvatar symbol={t.symbol} logoURI={t.logoURI} />
-              <div className="token-mid">
-                <div className="token-name">{t.symbol}</div>
-                <div className="token-amount mono">{truncateAddress(t.mint)}</div>
-              </div>
-              {(picker === "from" ? from : to).mint === t.mint && <IconCheck size={16} />}
+      {picker && (
+        <Sheet title={picker === "from" ? "Pay with" : "Receive"} onClose={() => setPicker(null)}>
+          {TOKENS.map((t) => (
+            <button type="button" key={t.mint} className="row" onClick={() => pick(t)}>
+              <Coin asset={t} />
+              <span className="row-mid">
+                <span className="row-title">{t.name}</span>
+                <span className="row-sub">
+                  {have(t.mint) > 0n ? `${formatRaw(have(t.mint), t.decimals)} ` : ""}
+                  {t.symbol}
+                </span>
+              </span>
+              {(picker === "from" ? from : to).mint === t.mint && <IconCheck />}
             </button>
           ))}
-        </div>
-      </Sheet>
+        </Sheet>
+      )}
     </div>
   );
 }

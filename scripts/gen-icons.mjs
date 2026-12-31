@@ -1,5 +1,5 @@
 // Generates the extension icons (16/32/48/128 px PNG) with zero deps:
-// per-pixel render of the SOLWALL "sun over horizon" mark + minimal PNG encoder.
+// per-pixel render of the SOLWALL "sun above the wall" mark + minimal PNG encoder.
 
 import { deflateSync } from "node:zlib";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -51,62 +51,37 @@ function encodePng(size, rgba) {
   ]);
 }
 
-// ---- artwork ----
+// ---- artwork: same shapes as Logo in src/popup/icons.tsx, on a 32-unit grid ----
 
-function lerp(a, b, t) {
-  return a + (b - a) * t;
+const GOLD = [255, 185, 56];
+const INK = [33, 24, 4];
+const STONES = [[5, 18, 15, 22], [17, 18, 27, 22], [5, 24, 11, 28], [13, 24, 27, 28]];
+
+function inside(x, y) {
+  const dx = Math.max(7 - x, x - 25, 0);
+  const dy = Math.max(7 - y, y - 25, 0);
+  if (Math.hypot(dx, dy) > 7) return null;
+  if (y <= 16 && Math.hypot(x - 16, y - 16) <= 8) return INK;
+  return STONES.some(([x0, y0, x1, y1]) => x >= x0 && x < x1 && y >= y0 && y < y1) ? INK : GOLD;
 }
 
 function render(size) {
   const px = Buffer.alloc(size * size * 4);
-  const cornerR = size * 0.24;
-  const sunCx = size * 0.5;
-  const sunCy = size * 0.44;
-  const sunR = size * 0.27;
-
+  const N = 8; // samples per axis, for clean edges at 16 px
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
+      const sum = [0, 0, 0];
+      let hits = 0;
+      for (let s = 0; s < N * N; s++) {
+        const c = inside(((x + ((s % N) + 0.5) / N) * 32) / size, ((y + (Math.floor(s / N) + 0.5) / N) * 32) / size);
+        if (!c) continue;
+        hits++;
+        c.forEach((v, k) => (sum[k] += v));
+      }
+      if (!hits) continue;
       const i = (y * size + x) * 4;
-      // rounded-square alpha mask
-      const dx = Math.max(cornerR - x, x - (size - 1 - cornerR), 0);
-      const dy = Math.max(cornerR - y, y - (size - 1 - cornerR), 0);
-      const cornerDist = Math.hypot(dx, dy);
-      const alpha = cornerDist <= cornerR ? 255 : 0;
-      if (!alpha) continue;
-
-      // warm obsidian base with a faint vertical glow toward the sun
-      let r = 20, g = 16, b = 9;
-
-      const d = Math.hypot(x - sunCx, y - sunCy) / sunR;
-      if (d < 1) {
-        // sun disc: radial gold gradient
-        const t = d * d;
-        r = lerp(255, 196, t);
-        g = lerp(225, 123, t);
-        b = lerp(160, 19, t);
-      } else if (d < 1.8) {
-        // corona glow
-        const t = (d - 1) / 0.8;
-        const glow = (1 - t) * (1 - t) * 0.55;
-        r = lerp(r, 245, glow);
-        g = lerp(g, 184, glow);
-        b = lerp(b, 67, glow);
-      }
-
-      // horizon lines (bottom quarter)
-      const h1 = Math.round(size * 0.78);
-      const h2 = Math.round(size * 0.88);
-      const lineW = Math.max(1, Math.round(size / 24));
-      if (y >= h1 && y < h1 + lineW && x > size * 0.14 && x < size * 0.86) {
-        r = 214; g = 158; b = 58;
-      } else if (y >= h2 && y < h2 + Math.max(1, lineW - 1) && x > size * 0.24 && x < size * 0.76) {
-        r = 130; g = 96, b = 38;
-      }
-
-      px[i] = r;
-      px[i + 1] = g;
-      px[i + 2] = b;
-      px[i + 3] = alpha;
+      sum.forEach((v, k) => (px[i + k] = Math.round(v / hits)));
+      px[i + 3] = Math.round((hits / (N * N)) * 255);
     }
   }
   return px;

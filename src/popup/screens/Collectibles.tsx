@@ -1,145 +1,99 @@
 import { useEffect, useState } from "react";
+import { truncateAddress } from "../../lib/format";
 import { makeConnection } from "../../lib/rpc";
+import { cleanLabel } from "../../lib/text";
 import { fetchOnchainMeta } from "../../lib/tokens";
 import type { Snapshot } from "../../lib/types";
 import { usePortfolio } from "../balances";
-import { Btn, EmptyState, SkeletonRows } from "../components";
-import { IconGem, IconWarning } from "../icons";
+import { Btn, Empty, SkeletonRows } from "../components";
+import { IconImage } from "../icons";
 
-interface NftCard {
-  mint: string;
-  name: string;
-  image: string | null;
-  pendingHttpMetaUri?: string;
-  pendingHttpImageUri?: string;
+/** https only. ipfs:// and ar:// go through a public gateway. */
+function webUrl(uri: unknown): string | null {
+  if (typeof uri !== "string" || uri.length > 512) return null;
+  const s = uri.replace(/^ipfs:\/\/(ipfs\/)?/, "https://ipfs.io/ipfs/").replace(/^ar:\/\//, "https://arweave.net/");
+  try {
+    return new URL(s).protocol === "https:" ? s : null;
+  } catch {
+    return null;
+  }
 }
 
-const resolveGateway = (uri: string): string => {
-  if (uri.startsWith("ipfs://")) return uri.replace("ipfs://", "https://ipfs.io/ipfs/");
-  if (uri.startsWith("ar://")) return uri.replace("ar://", "https://arweave.net/");
-  return uri;
-};
-
-const cardCache = new Map<string, NftCard>();
-
 export function Collectibles({ snap }: { snap: Snapshot }) {
-  const active = snap.pub.active!;
-  const { portfolio } = usePortfolio(active.pubkey, snap.pub.network, snap.pub.customRpcUrl);
-  const [cards, setCards] = useState<NftCard[] | null>(null);
-
-  const loadHttp = async (mint: string) => {
-    // Optimistic UI update (could add a loading state here if needed)
-    setCards((prev) => (prev ? [...prev] : null));
-
-    const card = cardCache.get(mint);
-    if (!card) return;
-
-    try {
-      if (card.pendingHttpMetaUri) {
-        const json = await fetch(card.pendingHttpMetaUri, { signal: AbortSignal.timeout(5000), referrerPolicy: "no-referrer" }).then((r) => r.json());
-        if (typeof json?.name === "string" && json.name) card.name = json.name;
-        if (typeof json?.image === "string") {
-          if (json.image.startsWith("http")) card.image = json.image;
-          else if (/^(ipfs|ar):\/\//.test(json.image)) card.image = resolveGateway(json.image);
-        }
-        card.pendingHttpMetaUri = undefined;
-      } else if (card.pendingHttpImageUri) {
-        card.image = card.pendingHttpImageUri;
-        card.pendingHttpImageUri = undefined;
-      }
-    } catch {
-      // Failed to load
-    }
-    
-    // Trigger re-render
-    setCards((prev) => (prev ? [...prev] : null));
-  };
-
-  useEffect(() => {
-    if (portfolio.status !== "ready") return;
-    let cancelled = false;
-    (async () => {
-      if (snap.pub.hideNfts) return;
-
-      const conn = makeConnection(snap.pub.network, snap.pub.customRpcUrl);
-      const results = await Promise.all(
-        portfolio.nfts.slice(0, 24).map(async (nft): Promise<NftCard> => {
-          const hit = cardCache.get(nft.mint);
-          if (hit) return hit;
-          const card: NftCard = { mint: nft.mint, name: "Collectible", image: null };
-          try {
-            const meta = await fetchOnchainMeta(conn, nft.mint);
-            if (meta?.name) card.name = meta.name;
-            if (meta?.uri) {
-              if (/^(ipfs|ar):\/\//.test(meta.uri)) {
-                const json = await fetch(resolveGateway(meta.uri), { signal: AbortSignal.timeout(5000), referrerPolicy: "no-referrer" }).then((r) => r.json());
-                if (typeof json?.name === "string" && json.name) card.name = json.name;
-                if (typeof json?.image === "string") {
-                  if (json.image.startsWith("http")) card.pendingHttpImageUri = json.image;
-                  else if (/^(ipfs|ar):\/\//.test(json.image)) card.image = resolveGateway(json.image);
-                }
-              } else if (meta.uri.startsWith("http")) {
-                card.pendingHttpMetaUri = meta.uri;
-              }
-            }
-          } catch {
-            // leave placeholder card
-          }
-          cardCache.set(nft.mint, card);
-          return card;
-        }),
-      );
-      if (!cancelled) setCards(results);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [portfolio.status, portfolio.nfts, snap.pub.network, snap.pub.customRpcUrl]);
-
-  if (snap.pub.hideNfts) {
-    return (
-      <EmptyState
-        icon={<IconGem size={22} />}
-        title="Privacy Mode Active"
-        body="NFT fetching is blocked to protect your IP address."
-      />
-    );
-  }
-
-  if (portfolio.status === "loading" || (portfolio.status === "ready" && portfolio.nfts.length > 0 && cards == null)) {
-    return <div className="pad-screen"><SkeletonRows count={3} /></div>;
-  }
-
-  if (portfolio.status !== "ready" || portfolio.nfts.length === 0) {
-    return (
-      <EmptyState
-        icon={<IconGem size={22} />}
-        title="No collectibles"
-        body="NFTs held by this account will appear here."
-      />
-    );
-  }
-
+  const { portfolio } = usePortfolio(snap.pub.active!.pubkey, snap.pub.network, snap.pub.customRpcUrl);
+  const limited = portfolio.status === "ready" && portfolio.tokens !== "all";
   return (
-    <div className="nft-grid stagger">
-      {(cards ?? []).map((c) => (
-        <div key={c.mint} className="nft-card">
-          {c.image ? (
-            <img src={c.image} alt={c.name} loading="lazy" referrerPolicy="no-referrer" />
-          ) : c.pendingHttpImageUri || c.pendingHttpMetaUri ? (
-            <div className="nft-fallback blocked-http" style={{ flexDirection: "column", gap: "6px", padding: "8px", textAlign: "center" }}>
-              <IconWarning size={18} color="var(--red)" />
-              <div style={{ fontSize: "10px", lineHeight: 1.2, color: "var(--red)" }}>HTTP Server may log your IP</div>
-              <Btn size="sm" variant="outline" onClick={() => loadHttp(c.mint)}>Reveal</Btn>
-            </div>
+    <>
+      <header className="page-head">
+        <h1>Collectibles</h1>
+      </header>
+      {portfolio.status === "loading" && <SkeletonRows count={2} />}
+      {portfolio.status !== "loading" && portfolio.nfts.length === 0 && (
+        <Empty title={limited || portfolio.status === "error" ? "Collectibles not available" : "No collectibles"}>
+          {limited || portfolio.status === "error"
+            ? "The free network server doesn't list them. Add your own server under Settings, Network."
+            : "NFTs in this account show up here."}
+        </Empty>
+      )}
+      {portfolio.nfts.length > 0 && (
+        <>
+          <div className="nfts">
+            {portfolio.nfts.slice(0, 48).map((n) => (
+              <Nft key={n.ata} mint={n.mint} snap={snap} />
+            ))}
+          </div>
+          <p className="footnote">Pictures load only when you ask for them, because the server behind a picture sees your IP address. Anyone can send you an NFT, so don't follow links in them.</p>
+        </>
+      )}
+    </>
+  );
+}
+
+function Nft({ mint, snap }: { mint: string; snap: Snapshot }) {
+  const [meta, setMeta] = useState<{ name: string; uri: string } | null>(null);
+  const [image, setImage] = useState<string | null>(null);
+  const [state, setState] = useState<"idle" | "loading" | "failed">("idle");
+  useEffect(() => {
+    let live = true;
+    // Name and link come from the Solana server already in use; no new party.
+    void fetchOnchainMeta(makeConnection(snap.pub.network, snap.pub.customRpcUrl), mint).then((m) => live && setMeta(m));
+    return () => {
+      live = false;
+    };
+  }, [mint]);
+
+  const load = async () => {
+    setState("loading");
+    try {
+      const url = webUrl(meta?.uri);
+      if (!url) throw new Error("no link");
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000), referrerPolicy: "no-referrer", credentials: "omit" });
+      const src = webUrl((await res.json())?.image);
+      if (!src) throw new Error("no image");
+      setImage(src);
+    } catch {
+      setState("failed");
+    }
+  };
+  const name = cleanLabel(meta?.name) || truncateAddress(mint);
+  return (
+    <figure>
+      {image ? (
+        <img src={image} alt={name} referrerPolicy="no-referrer" onError={() => (setImage(null), setState("failed"))} />
+      ) : (
+        <div className="nft-blank">
+          {state === "failed" ? (
+            <span className="muted">No picture</span>
+          ) : meta?.uri ? (
+            <Btn small variant="plain" loading={state === "loading"} onClick={() => void load()}>
+              Load picture
+            </Btn>
           ) : (
-            <div className="nft-fallback">
-              <IconGem size={24} />
-            </div>
+            <IconImage />
           )}
-          <div className="nft-name">{c.name}</div>
         </div>
-      ))}
-    </div>
+      )}
+      <figcaption>{name}</figcaption>
+    </figure>
   );
 }

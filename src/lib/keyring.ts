@@ -91,7 +91,15 @@ export function schemePath(scheme: SchemeId, accountIndex: number): string {
 
 /** Derive a Solana keypair for a given scheme + account index. */
 export function deriveForScheme(mnemonic: string, scheme: SchemeId, accountIndex: number): Keypair {
-  const seed = mnemonicToSeedSync(normalizeMnemonic(mnemonic));
+  return deriveFromSeed(mnemonicToSeedSync(normalizeMnemonic(mnemonic)), scheme, accountIndex);
+}
+
+/** Seed for repeated derivations (the seed step is the slow part). */
+export function seedFor(mnemonic: string): Uint8Array {
+  return mnemonicToSeedSync(normalizeMnemonic(mnemonic));
+}
+
+export function deriveFromSeed(seed: Uint8Array, scheme: SchemeId, accountIndex: number): Keypair {
   if (scheme === "bip44-root") {
     // Some legacy wallets use the first 32 bytes of the BIP39 seed directly.
     return Keypair.fromSeed(seed.slice(0, 32));

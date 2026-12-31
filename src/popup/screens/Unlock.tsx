@@ -1,84 +1,72 @@
 import { useState } from "react";
 import type { Snapshot } from "../../lib/types";
 import { bg } from "../bg";
-import { Btn, Field, Sheet } from "../components";
-import { Logo } from "../icons";
+import { Btn, Field, Note, Sheet } from "../components";
 import { useStore } from "../store";
+import { Sunrise } from "../sunrise";
 
-export function Unlock() {
+export function Unlock({ reason }: { reason?: string }) {
   const { refresh } = useStore();
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [shake, setShake] = useState(false);
-  const [resetOpen, setResetOpen] = useState(false);
-  const [resetText, setResetText] = useState("");
+  const [reset, setReset] = useState(false);
 
-  const unlock = async () => {
-    if (!pw) return;
+  const unlock = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pw || busy) return;
     setBusy(true);
     setError(null);
     try {
       await bg<Snapshot>({ type: "unlock", password: pw });
       await refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setShake(true);
-      setTimeout(() => setShake(false), 450);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
       setBusy(false);
     }
   };
 
   return (
-    <div className="screen unlock">
-      <div className="solar-field" aria-hidden />
-      <div className="unlock-hero">
-        <Logo size={56} />
-        <h1 className="wordmark">SOLWALL</h1>
-      </div>
-      <div className={`unlock-form ${shake ? "shake" : ""}`}>
-        <Field
-          label="Password"
-          type="password"
-          value={pw}
-          onChange={(e) => setPw(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && void unlock()}
-          error={error}
-          autoFocus
-        />
-        <Btn size="lg" loading={busy} onClick={() => void unlock()} disabled={!pw}>
+    <form className="screen gate" onSubmit={unlock}>
+      <Sunrise />
+      <div className="content">
+        <h1>Unlock SOLWALL</h1>
+        {reason && <p className="muted center">{reason}</p>}
+        <Field label="Password" type="password" value={pw} onChange={(e) => setPw(e.target.value)} error={error} autoFocus autoComplete="current-password" />
+        <Btn type="submit" loading={busy} disabled={!pw}>
           Unlock
         </Btn>
-        <button className="link-btn center" onClick={() => setResetOpen(true)}>
-          Forgot password?
+        <button type="button" className="link center" onClick={() => setReset(true)}>
+          Forgot password
         </button>
       </div>
+      {reset && <ResetSheet onClose={() => setReset(false)} />}
+    </form>
+  );
+}
 
-      <Sheet open={resetOpen} onClose={() => setResetOpen(false)} title="Reset SOLWALL">
-        <p className="sheet-text">
-          Your password can't be recovered. You can erase this wallet from the device and restore it with your{" "}
-          <strong>recovery phrase</strong>. Funds are safe on-chain — but without the phrase they are gone.
-        </p>
-        <Field
-          label={`Type "RESET" to confirm`}
-          value={resetText}
-          onChange={(e) => setResetText(e.target.value)}
-          placeholder="RESET"
-          autoComplete="off"
-        />
-        <Btn
-          variant="danger"
-          size="lg"
-          disabled={resetText !== "RESET"}
-          onClick={async () => {
-            await bg({ type: "resetWallet" });
-            location.hash = "/";
-            await refresh();
-          }}
-        >
-          Erase and start over
-        </Btn>
-      </Sheet>
-    </div>
+/** Also used by Settings: one wording and one confirmation for erasing everything. */
+export function ResetSheet({ onClose }: { onClose: () => void }) {
+  const { refresh } = useStore();
+  const [text, setText] = useState("");
+  return (
+    <Sheet onClose={onClose} title="Erase this wallet">
+      <Note tone="danger">
+        Removes every wallet and setting from this browser. The password can't be recovered. You get your funds back only with the recovery phrase or private
+        key of each wallet.
+      </Note>
+      <Field label="Type ERASE to confirm" value={text} onChange={(e) => setText(e.target.value)} />
+      <Btn
+        variant="danger"
+        disabled={text.trim().toUpperCase() !== "ERASE"}
+        onClick={async () => {
+          await bg({ type: "resetWallet" });
+          location.hash = "/";
+          await refresh();
+        }}
+      >
+        Erase wallet
+      </Btn>
+    </Sheet>
   );
 }
